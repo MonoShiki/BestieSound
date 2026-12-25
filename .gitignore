@@ -1,0 +1,13 @@
+.sdk/
+build/
+*.jks
+*.idsig
+*.apk
+*.zip
+*.keystore
+.env*
+.idea/
+.gradle/
+local.properties
+/server.js
+/sources.js
