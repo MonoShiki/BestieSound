@@ -1,6 +1,7 @@
 package dev.duo.listen;
 
 import android.app.*;
+import android.bluetooth.*;
 import android.content.*;
 import android.graphics.*;
 import android.graphics.drawable.*;
@@ -55,11 +56,22 @@ public class MainActivity extends Activity {
         add(content,names[i],0);add(content,types[i],3);
         row.addView(content,new LinearLayout.LayoutParams(0,-2,1));
         dots[i]=text("",1,WHITE,false);row.addView(dots[i],dp(9),dp(9));
+        if(i==1){
+            choiceRow=row;
+            TextView arrow=text("›",26,LILAC,true);
+            arrow.setPadding(dp(10),0,0,0);row.addView(arrow);
+            row.setOnClickListener(v->choose());
+        }
         add(parent,row,0);
     }
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         if(state!=null){first=state.getInt("a");second=state.getInt("b");requested=state.getBoolean("requested");}
+        if(state!=null){
+            chosen=state.getString("chosen","");chosenName=state.getString("chosenName","");
+            requestedList=state.getBoolean("requestedList");
+        }
+        if(Relay.running && Relay.selected!=null)chosen=Relay.selected;
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
         ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(BG);scroll.setFillViewport(true);
         LinearLayout p=box(false);p.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -85,23 +97,161 @@ public class MainActivity extends Activity {
         setContentView(scroll);
     }
     @Override protected void onSaveInstanceState(Bundle out){
+        out.putString("chosen",chosen);out.putString("chosenName",chosenName);out.putBoolean("requestedList",requestedList);
         super.onSaveInstanceState(out);out.putInt("a",first);out.putInt("b",second);out.putBoolean("requested",requested);
     }
 
-    private List<AudioDeviceInfo> devices(){
-        List<AudioDeviceInfo> ds=Relay.outputs(this,false);
-        if(ds.size()==2 && Routes.wiredBluetooth(ds.get(1).getType(),ds.get(0).getType()))Collections.reverse(ds);
-        return ds;
+    private static final String CONNECT=android.Manifest.permission.BLUETOOTH_CONNECT;
+    private static final AudioAttributes MEDIA=new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build();
+    private final Map<Integer,BluetoothProfile> profiles=new HashMap<>();
+    private final Set<Integer> pending=new HashSet<>();
+    private final Map<String,String> connected=new LinkedHashMap<>();
+    private final Map<String,AudioDeviceInfo> ports=new LinkedHashMap<>();
+    private BluetoothAdapter adapter;
+    private Dialog picker;
+    private LinearLayout items,choiceRow;
+    private String chosen="",chosenName="",dialogKey=null,legacyKey="";
+    private boolean btDenied,requestedList;
+    private int legacyMain=-1,probeNumber;
+    private final BluetoothProfile.ServiceListener listener=new BluetoothProfile.ServiceListener(){
+        public void onServiceConnected(int id,BluetoothProfile proxy){
+            pending.remove(id);
+            if(isDestroyed()){adapter.closeProfileProxy(id,proxy);return;}
+            profiles.put(id,proxy);
+            refresh();
+        }
+        public void onServiceDisconnected(int id){profiles.remove(id);pending.remove(id);}
+    };
+    private boolean allowed(){return Build.VERSION.SDK_INT<31 || checkSelfPermission(CONNECT)==0;}
+    private void connectProfiles(){
+        if(!allowed())return;
+        BluetoothManager manager=getSystemService(BluetoothManager.class);
+        adapter=manager==null?null:manager.getAdapter();
+        if(adapter==null)return;
+        try{
+            if(!adapter.isEnabled())return;
+            int[] ids=Build.VERSION.SDK_INT>=33?new int[]{BluetoothProfile.A2DP,BluetoothProfile.LE_AUDIO,BluetoothProfile.HEARING_AID}:
+                new int[]{BluetoothProfile.A2DP,BluetoothProfile.HEARING_AID};
+            for(int id:ids)if(!profiles.containsKey(id)&&pending.add(id)){
+                if(!adapter.getProfileProxy(this,listener,id))pending.remove(id);
+            }
+        }catch(SecurityException ignored){pending.clear();}
     }
-    private void sync(){
-        if(Relay.running){stopService(new Intent(this,Relay.class));return;}
-        List<AudioDeviceInfo> ds=devices();
-        if(ds.size()!=2){
-            try{startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));}
-            catch(ActivityNotFoundException e){startActivity(new Intent(Settings.ACTION_SETTINGS));}
+    @Override protected void onDestroy(){
+        if(picker!=null)picker.dismiss();
+        if(adapter!=null)for(Map.Entry<Integer,BluetoothProfile> e:new HashMap<>(profiles).entrySet())
+            adapter.closeProfileProxy(e.getKey(),e.getValue());
+        super.onDestroy();
+    }
+    private void choose(){
+        if(Relay.running||busy)return;
+        if(!allowed()&&!btDenied){
+            requestedList=true;
+            requestPermissions(new String[]{CONNECT},12);
             return;
         }
-        first=ds.get(0).getId();second=ds.get(1).getId();
+        connectProfiles();
+        picker=new Dialog(this);
+        picker.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout sheet=box(false);
+        sheet.setPadding(dp(20),dp(20),dp(20),dp(14));
+        add(sheet,text("Второе устройство",20,WHITE,true),0);
+        items=box(false);add(sheet,items,12);
+        TextView close=text("Закрыть",16,LILAC,true);
+        close.setMinHeight(dp(48));close.setGravity(Gravity.CENTER);
+        close.setOnClickListener(v->picker.dismiss());add(sheet,close,8);
+        scroll.addView(sheet);
+        picker.setContentView(scroll);
+        picker.getWindow().setBackgroundDrawable(shape(PANEL,24));
+        picker.setOnDismissListener(d->{picker=null;items=null;});
+        picker.show();
+        picker.getWindow().setLayout(Math.min(dp(460),getResources().getDisplayMetrics().widthPixels-dp(32)),-2);
+        dialogKey=null;refresh();
+    }
+    private void renderPicker(){
+        if(items==null)return;
+        String next=connected.toString()+ports.keySet()+chosen+allowed();
+        if(next.equals(dialogKey))return;
+        dialogKey=next;items.removeAllViews();
+        if(!allowed())add(items,text("Без разрешения «Устройства поблизости» видны только доступные аудиовыходы.",14,GREY,false),8);
+        if(connected.isEmpty())add(items,text("Других подключённых Bluetooth-наушников или колонок нет.",15,GREY,false),10);
+        for(Map.Entry<String,String> entry:connected.entrySet()){
+            String id=entry.getKey(),name=entry.getValue();
+            LinearLayout option=box(false);option.setPadding(dp(14),dp(12),dp(14),dp(12));
+            option.setBackground(shape(id.equals(chosen)?0xff393b5e:BG,16));
+            add(option,text(name,16,WHITE,true),0);
+            boolean usable=ports.containsKey(id);
+            add(option,text(usable?"Доступно для звука":"Подключено • нет отдельного выхода",13,usable?MINT:GREY,false),4);
+            option.setOnClickListener(v->{
+                chosen=id;chosenName=name;Relay.status="";picker.dismiss();refresh();
+            });
+            add(items,option,7);
+        }
+    }
+
+    private int primary(List<AudioDeviceInfo> ds){
+        if(Build.VERSION.SDK_INT>=33){
+            try{
+                for(AudioDeviceInfo media:getSystemService(AudioManager.class).getAudioDevicesForAttributes(MEDIA))
+                    for(AudioDeviceInfo d:ds)if(d.getId()==media.getId())return d.getId();
+            }catch(RuntimeException ignored){}
+        }
+        if(ds.isEmpty()){legacyKey="";legacyMain=-1;probeNumber++;return -1;}
+        String key="";
+        for(AudioDeviceInfo d:ds)key+="/"+d.getId();
+        if(!key.equals(legacyKey)){
+            legacyKey=key;legacyMain=-1;
+            int serial=++probeNumber;
+            new Thread(()->{
+                AudioTrack probe=null;
+                try{
+                    probe=Relay.track(null);probe.play();
+                    short[] silence=new short[960];
+                    for(int i=0;i<35;i++)Relay.send(probe,silence,960);
+                    int id=Relay.route(probe);
+                    h.post(()->{if(probeNumber==serial)legacyMain=id;});
+                }catch(RuntimeException ignored){}
+                finally{if(probe!=null)probe.release();}
+            }).start();
+        }
+        return legacyMain;
+    }
+    private String titleOf(AudioDeviceInfo d){
+        String name=String.valueOf(d.getProductName());
+        return name.isEmpty()||name.equals(Build.MODEL)?Routes.label(d.getType(),false):name;
+    }
+    private AudioDeviceInfo scan(){
+        List<AudioDeviceInfo> ds=Relay.outputs(this,false);
+        int id=primary(ds);
+        AudioDeviceInfo main=null;
+        connected.clear();ports.clear();
+        for(AudioDeviceInfo d:ds){
+            if(d.getId()==id){main=d;continue;}
+            if(!Routes.bluetooth(d.getType()))continue;
+            String k=Routes.key(d.getAddress(),d.getId());
+            ports.put(k,d);connected.put(k,titleOf(d));
+        }
+        String mainKey=main==null?"":Routes.key(main.getAddress(),id);
+        if(allowed())try{
+            for(BluetoothProfile profile:profiles.values())for(BluetoothDevice d:profile.getConnectedDevices()){
+                String k=Routes.key(d.getAddress(),-1);
+                String name=d.getName();
+                if(k.equals(mainKey)||k.equals("port:-1"))continue;
+                if(name==null||name.isEmpty())name="Bluetooth";
+                if(mainKey.startsWith("port:")&&main!=null&&Routes.bluetooth(main.getType())&&name.equals(titleOf(main)))continue;
+                connected.putIfAbsent(k,name);
+            }
+        }catch(SecurityException ignored){}
+        if(!mainKey.isEmpty()){connected.remove(mainKey);ports.remove(mainKey);}
+        return main;
+    }
+
+    private void sync(){
+        if(Relay.running){stopService(new Intent(this,Relay.class));return;}
+        AudioDeviceInfo main=scan(),dest=ports.get(chosen);
+        if(dest==null||main==null){choose();return;}
+        first=main.getId();second=dest.getId();
         Relay.status="";
         if(checkSelfPermission(AUDIO)==0){consent();return;}
         if(getPreferences(0).getBoolean("asked",false)&&!shouldShowRequestPermissionRationale(AUDIO)){
@@ -120,6 +270,9 @@ public class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] p,int[] grant){
         super.onRequestPermissionsResult(code,p,grant);
+        if(code==12&&requestedList){
+            requestedList=false;btDenied=!allowed();choose();return;
+        }
         if(code!=10||!requested)return;
         requested=false;
         if(grant.length==0)return;
@@ -130,51 +283,55 @@ public class MainActivity extends Activity {
         super.onActivityResult(code,result,data);
         if(code!=11)return;
         if(result!=RESULT_OK||data==null){Relay.status="Чтобы делиться звуком, подтвердите системный запрос.";return;}
-        List<AudioDeviceInfo> ds=devices();
-        if(ds.size()!=2 || Routes.other(first,second,ds.get(0).getId())!=ds.get(1).getId()){
+        AudioDeviceInfo dest=ports.get(chosen);
+        if(dest==null || dest.getId()!=second){
             Relay.status="Устройства изменились. Повторите подключение.";return;
         }
         busy=true;
         try{startForegroundService(new Intent(this,Relay.class).putExtra("token",data)
-            .putExtra("first",first).putExtra("second",second));}
+            .putExtra("first",first).putExtra("second",second).putExtra("selected",chosen));}
         catch(RuntimeException e){busy=false;Relay.status="Не удалось начать передачу. Повторите попытку.";}
         h.postDelayed(()->busy=false,1500);
     }
     private final Runnable tick=new Runnable(){public void run(){refresh();h.postDelayed(this,500);}};
-    @Override protected void onResume(){super.onResume();tick.run();}
+    @Override protected void onResume(){super.onResume();legacyKey="";if(allowed()){btDenied=false;connectProfiles();}tick.run();}
     @Override protected void onPause(){h.removeCallbacks(tick);super.onPause();}
     private void refresh(){
-        List<AudioDeviceInfo> ds=devices();
+        AudioDeviceInfo main=scan(),dest=ports.get(chosen);
         boolean running=Relay.running;
         if(running)busy=false;
         if(checkSelfPermission(AUDIO)==0)denied=false;
-        String key="";
-        for(AudioDeviceInfo d:ds)key+="/"+d.getId()+d.getProductName();
-        boolean changed=!key.equals(previous);
-        if(changed && previous!=null && !running && !busy) Relay.status="";
-        previous=key;
-        if(changed)for(int i=0;i<2;i++){
-            boolean present=i<ds.size();
-            AudioDeviceInfo d=present?ds.get(i):null;
-            String name=present?d.getProductName().toString():(i==0?"Первое устройство":"Второе устройство");
-            String type=present?Routes.label(d.getType(),false):"Ожидание подключения";
-            if(present&&(name.isEmpty()||name.equals(Build.MODEL))){name=type;type="Доступно";}
-            names[i].setText(name);names[i].setTextColor(present?WHITE:GREY);types[i].setText(type);
-            dots[i].setBackground(shape(present?MINT:0xff666978,6));
+        boolean picked=!chosen.isEmpty(),online=connected.containsKey(chosen);
+        if(online)chosenName=connected.get(chosen);
+        boolean ready=main!=null && dest!=null;
+        String key=(main==null?"":main.getId()+titleOf(main))+"/"+chosen+"/"+chosenName+"/"+online+"/"+ready;
+        if(!key.equals(previous)){
+            if(previous!=null && !running && !busy)Relay.status="";
+            previous=key;
+            names[0].setText(main==null?"Основное устройство":titleOf(main));
+            types[0].setText(main==null?"Нет активных наушников":"Основное устройство");
+            names[1].setText(picked&&!chosenName.isEmpty()?chosenName:"Выбрать устройство");
+            types[1].setText(!picked?"Второе устройство • Bluetooth":!online?"Недоступно · выбрать другое":
+                dest==null?"Нет отдельного аудиовыхода":"Второе устройство • Bluetooth");
+            names[1].setTextColor(picked?WHITE:LILAC);
+            dots[0].setBackground(shape(main!=null?MINT:0xff666978,6));
+            dots[1].setBackground(shape(dest!=null?MINT:online?0xffffc977:0xff666978,6));
         }
-        int count=ds.size();
+        renderPicker();
+        choiceRow.setEnabled(!running&&!busy);
         String hint=Relay.status;
         if(!running){
-            if(count==0)hint="Подключите две пары наушников или колонки.";
-            else if(count==1)hint="Android даёт один выход. Для второй пары попробуйте кабель или USB-C.";
-            else if(count>2)hint="Оставьте подключёнными только два аудиоустройства.";
-            else if(denied)hint="Разрешите доступ к микрофону в настройках. Приложение берёт только звук плеера.";
-            else if(hint.isEmpty())hint="Оба устройства доступны. Подтвердите запросы Android для передачи звука.";
+            if(main==null)hint="Включите звук на основном устройстве.";
+            else if(!picked)hint="Выберите, куда ещё передавать звук.";
+            else if(!online)hint="Второе устройство недоступно. Выберите другое.";
+            else if(dest==null)hint="Bluetooth подключён, но Android не даёт второй аудиовыход.";
+            else if(denied)hint="Разрешите доступ к аудио, чтобы передавать звук.";
+            else if(hint.isEmpty())hint="Оба устройства готовы к подключению.";
         }
         if(!hint.contentEquals(message.getText()))message.setText(hint);
         if(message.getCurrentTextColor()!=(running?MINT:GREY))message.setTextColor(running?MINT:GREY);
-        art.update(count,running);
-        String label=running?"Остановить":busy?"Подключаем…":count==2?"Синхронизировать звук":"Подключить устройства";
+        art.update((main!=null?1:0)+(ready?1:0),running);
+        String label=running?"Остановить":busy?"Подключаем…":ready?"Синхронизировать звук":"Выбрать второе устройство";
         if(!action.getText().toString().equals(label)){
             action.setText(label);
             action.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x33ffffff),

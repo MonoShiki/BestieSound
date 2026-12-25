@@ -10,6 +10,7 @@ import java.util.*;
 public class Relay extends Service {
     static volatile String status = "";
     static volatile boolean running;
+    static volatile String selected="";
     private volatile boolean failed;
     private volatile boolean closing;
     private MediaProjection projection;
@@ -60,6 +61,7 @@ public class Relay extends Service {
         }
         if(running) return START_NOT_STICKY;
         running=true;
+        selected=i.getStringExtra("selected");
         status="Соединяем устройства…";
         try {
             getSystemService(NotificationManager.class).createNotificationChannel(
@@ -90,19 +92,18 @@ public class Relay extends Service {
             short[] silence=new short[960], pcm=new short[960];
             monitor=track(null);
             monitor.play();
-            int active=-1, other=-1;
+            int active=-1;
             for(int n=0;n<100 && !closing;n++){
                 send(monitor,silence,960);
                 active=route(monitor);
-                other=Routes.other(first,second,active);
-                if(n>=25 && other>0) break;
+                if(n>=25 && active==first) break;
             }
             if(closing)return;
             AudioDeviceInfo dest=null;
-            for(AudioDeviceInfo d:outputs(this,false)) if(d.getId()==other) dest=d;
-            if(dest==null) throw new IllegalStateException("Выберите наушники для воспроизведения в Android.");
-            first=active;
-            second=other;
+            for(AudioDeviceInfo d:outputs(this,false))
+                if(d.getId()==second && Routes.bluetooth(d.getType()) &&
+                    Routes.matchesSelection(first,second,active,selected,Routes.key(d.getAddress(),second))) dest=d;
+            if(dest==null) throw new IllegalStateException("Устройства изменились. Выберите второй выход ещё раз.");
             AudioPlaybackCaptureConfiguration config=new AudioPlaybackCaptureConfiguration.Builder(projection)
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA).addMatchingUsage(AudioAttributes.USAGE_GAME)
                 .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).excludeUid(android.os.Process.myUid()).build();

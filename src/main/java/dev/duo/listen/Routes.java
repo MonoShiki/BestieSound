@@ -31,11 +31,20 @@ final class Routes {
              wired==TYPE_USB_ACCESSORY || wired==TYPE_LINE_ANALOG);
     }
 
-    static int other(int a, int b, int active) {
-        if (a<=0 || b<=0 || a==b) return -1;
-        if (active==a) return b;
-        if (active==b) return a;
-        return -1;
+    static boolean bluetooth(int type) {
+        return type==TYPE_BLUETOOTH_A2DP || type==TYPE_BLE_HEADSET ||
+            type==TYPE_BLE_SPEAKER || type==TYPE_HEARING_AID;
+    }
+
+    static String key(String address,int port) {
+        if(address==null || address.isEmpty() || address.equals("02:00:00:00:00:00") ||
+           address.equals("00:00:00:00:00:00")) return "port:"+port;
+        return address.toUpperCase(java.util.Locale.ROOT);
+    }
+
+    static boolean matchesSelection(int main,int target,int active,String selected,String current) {
+        return main>0 && main==active && target>0 && main!=target &&
+            selected!=null && !selected.isEmpty() && selected.equals(current);
     }
 
     static boolean valid(int a, int b, int actualA, int actualB) {
