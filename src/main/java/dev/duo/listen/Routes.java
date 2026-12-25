@@ -56,6 +56,15 @@ final class Routes {
              wired==TYPE_USB_ACCESSORY || wired==TYPE_LINE_ANALOG);
     }
 
+    static boolean secondary(int type) {
+        return bluetooth(type) || wiredBluetooth(type,TYPE_BLUETOOTH_A2DP);
+    }
+
+    static boolean playingPair(String main,String chosen,Set<String> playing) {
+        return main!=null && chosen!=null && !main.equals(chosen) &&
+            playing.contains(main) && playing.contains(chosen);
+    }
+
     static boolean bluetooth(int type) {
         return type==TYPE_BLUETOOTH_A2DP || type==TYPE_BLE_HEADSET ||
             type==TYPE_BLE_SPEAKER || type==TYPE_HEARING_AID;

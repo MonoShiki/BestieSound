@@ -4,6 +4,7 @@ build/
 *.idsig
 *.apk
 !BestieSound.apk
+!BestieSound-Root.apk
 *.zip
 *.keystore
 .env*

@@ -101,7 +101,7 @@ public class Relay extends Service {
             if(closing)return;
             AudioDeviceInfo dest=null;
             for(AudioDeviceInfo d:outputs(this,false))
-                if(d.getId()==second && Routes.bluetooth(d.getType()) &&
+                if(d.getId()==second && Routes.secondary(d.getType()) &&
                     Routes.matchesSelection(first,second,active,selected,Routes.key(d.getAddress(),second))) dest=d;
             if(dest==null) throw new IllegalStateException("Устройства изменились. Выберите второй выход ещё раз.");
             AudioPlaybackCaptureConfiguration config=new AudioPlaybackCaptureConfiguration.Builder(projection)

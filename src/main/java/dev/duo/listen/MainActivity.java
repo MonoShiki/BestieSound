@@ -30,8 +30,10 @@ public class MainActivity extends Activity {
     private boolean routeAccess(){return Build.VERSION.SDK_INT<31 || (allowed() && checkSelfPermission(SCAN)==0);}
     private void report(){
         group.read();
-        String info="Android "+Build.VERSION.RELEASE+" · BestieSound 0.6\n"+
+        scan();
+        String info="Android "+Build.VERSION.RELEASE+" · BestieSound 0.7\n"+
             "Доступ Bluetooth: "+(routeAccess()?"есть":"ограничен")+"\n"+
+            "A2DP подключено: "+a2dp.size()+" · воспроизводят: "+playing.size()+"\n"+
             "Внешние аудиовыходы: "+Relay.outputs(this,false).size()+"\n"+
             "Второе устройство: "+(chosenName.isEmpty()?"не выбрано":chosenName)+"\n\n"+group.report();
         new AlertDialog.Builder(this).setTitle("Проверка MediaRouter2").setMessage(info)
@@ -93,7 +95,7 @@ public class MainActivity extends Activity {
         LinearLayout top=box(true);
         ImageView logo=new ImageView(this);logo.setImageResource(getApplicationInfo().icon);
         top.addView(logo,dp(36),dp(36));
-        TextView brand=text("BestieSound",21,WHITE,true);brand.setPadding(dp(11),0,0,0);top.addView(brand);
+        TextView brand=text(getStringLabel(),21,WHITE,true);brand.setPadding(dp(11),0,0,0);top.addView(brand);
         top.setOnLongClickListener(v->{report();return true;});
         add(p,top,0);
         art=new PairArt();p.addView(art,-1,dp(164));
@@ -108,6 +110,7 @@ public class MainActivity extends Activity {
         action=new Button(this);action.setAllCaps(false);action.setTextSize(16);action.setTextColor(WHITE);
         action.setTypeface(Typeface.DEFAULT_BOLD);action.setMinHeight(dp(56));action.setElevation(0);
         action.setOnClickListener(v->sync());add(p,action,24);
+        extraControls(p);
         setContentView(scroll);
     }
     @Override protected void onSaveInstanceState(Bundle out){
@@ -116,6 +119,15 @@ public class MainActivity extends Activity {
         super.onSaveInstanceState(out);out.putInt("a",first);out.putInt("b",second);out.putBoolean("requested",requested);
     }
 
+    String getStringLabel(){return "BestieSound";}
+    void extraControls(LinearLayout panel){}
+    private final Set<String> a2dp=new HashSet<>(),playing=new HashSet<>();
+    private String primaryAddress="";
+    String rootTarget(){
+        scan();
+        return a2dp.size()==2 && a2dp.contains(primaryAddress) && a2dp.contains(chosen)
+            && !primaryAddress.equals(chosen) && !Relay.running && !busy && !group.active() && !group.waiting()?chosen:"";
+    }
     private static final String CONNECT=android.Manifest.permission.BLUETOOTH_CONNECT;
     private static final AudioAttributes MEDIA=new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build();
     private final Map<Integer,BluetoothProfile> profiles=new HashMap<>();
@@ -191,7 +203,7 @@ public class MainActivity extends Activity {
         if(next.equals(dialogKey))return;
         dialogKey=next;items.removeAllViews();
         if(!routeAccess())add(items,text("Для проверки совместного звука разрешите доступ к устройствам поблизости.",14,GREY,false),8);
-        if(connected.isEmpty())add(items,text("Других подключённых Bluetooth-наушников или колонок нет.",15,GREY,false),10);
+        if(connected.isEmpty())add(items,text("Подключите вторые наушники или колонку.",15,GREY,false),10);
         for(Map.Entry<String,String> entry:connected.entrySet()){
             String id=entry.getKey(),name=entry.getValue();
             LinearLayout option=box(false);option.setPadding(dp(14),dp(12),dp(14),dp(12));
@@ -244,24 +256,29 @@ public class MainActivity extends Activity {
         List<AudioDeviceInfo> ds=Relay.outputs(this,false);
         int id=primary(ds);
         AudioDeviceInfo main=null;
-        connected.clear();ports.clear();
+        connected.clear();ports.clear();a2dp.clear();playing.clear();
         for(AudioDeviceInfo d:ds){
             if(d.getId()==id){main=d;continue;}
-            if(!Routes.bluetooth(d.getType()))continue;
+            if(!Routes.secondary(d.getType()))continue;
             String k=Routes.key(d.getAddress(),d.getId());
             ports.put(k,d);connected.put(k,titleOf(d));
         }
         String mainKey=main==null?"":Routes.key(main.getAddress(),id);
+        primaryAddress=main!=null && main.getType()==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP?mainKey:"";
         if(allowed())try{
             for(BluetoothProfile profile:profiles.values())for(BluetoothDevice d:profile.getConnectedDevices()){
                 String k=Routes.key(d.getAddress(),-1);
+                if(profile instanceof BluetoothA2dp && !k.startsWith("port:")){
+                    a2dp.add(k);
+                    if(((BluetoothA2dp)profile).isA2dpPlaying(d))playing.add(k);
+                }
                 String name=d.getName();
                 if(k.equals(mainKey)||k.equals("port:-1"))continue;
                 if(name==null||name.isEmpty())name="Bluetooth";
                 if(mainKey.startsWith("port:")&&main!=null&&Routes.bluetooth(main.getType())&&name.equals(titleOf(main)))continue;
                 connected.putIfAbsent(k,name);
             }
-        }catch(SecurityException ignored){}
+        }catch(RuntimeException ignored){a2dp.clear();playing.clear();}
         if(!mainKey.isEmpty()){connected.remove(mainKey);ports.remove(mainKey);}
         return main;
     }
@@ -272,6 +289,7 @@ public class MainActivity extends Activity {
         if(group.active()){group.stop();refresh();return;}
         group.read();
         AudioDeviceInfo main=scan(),dest=ports.get(chosen);
+        if(Routes.playingPair(primaryAddress,chosen,playing)){report();return;}
         if(group.candidate(chosen,connected)!=null){
             group.start(chosen,connected);refresh();return;
         }
@@ -341,17 +359,18 @@ public class MainActivity extends Activity {
         boolean picked=!chosen.isEmpty(),online=connected.containsKey(chosen);
         if(online)chosenName=connected.get(chosen);
         boolean share=group.candidate(chosen,connected)!=null;
-        boolean ready=share||grouped||(main!=null && dest!=null);
-        String key=(main==null?"":main.getId()+titleOf(main))+"/"+chosen+"/"+chosenName+"/"+online+"/"+ready+"/"+share+"/"+grouped;
+        boolean dual=Routes.playingPair(primaryAddress,chosen,playing) && !running && !waiting;
+        boolean ready=dual||share||grouped||(main!=null && dest!=null);
+        String key=(main==null?"":main.getId()+titleOf(main))+"/"+chosen+"/"+chosenName+"/"+online+"/"+dual+"/"+ready+"/"+share+"/"+grouped;
         if(!key.equals(previous)){
             if(previous!=null && !running && !busy)Relay.status="";
             previous=key;
             names[0].setText(grouped?group.mainName():main==null?"Основное устройство":titleOf(main));
             types[0].setText(main==null&&!grouped?"Нет активных наушников":"Основное устройство");
             names[1].setText(picked&&!chosenName.isEmpty()?chosenName:"Выбрать устройство");
-            types[1].setText(grouped?"Совместный звук":share?"Доступен совместный звук":
-                !picked?"Второе устройство • Bluetooth":!online?"Недоступно · выбрать другое":
-                dest==null?"Подключено по Bluetooth":"Второе устройство • Bluetooth");
+            types[1].setText(dual?"Идёт воспроизведение":grouped?"Совместный звук":share?"Доступен совместный звук":
+                !picked?"Второе устройство":!online?"Недоступно · выбрать другое":
+                dest==null?"Подключено по Bluetooth":Routes.label(dest.getType(),false));
             names[1].setTextColor(picked?WHITE:LILAC);
             dots[0].setBackground(shape(main!=null||grouped?MINT:0xff666978,6));
             dots[1].setBackground(shape(ready?MINT:online?0xffffc977:0xff666978,6));
@@ -359,7 +378,8 @@ public class MainActivity extends Activity {
         renderPicker();
         choiceRow.setEnabled(!running&&!busy&&!waiting);
         String hint=Relay.status;
-        if(waiting)hint="Ждём подтверждения Android…";
+        if(dual)hint="Оба устройства воспроизводят звук по Bluetooth.";
+        else if(waiting)hint="Ждём подтверждения Android…";
         else if(!group.error().isEmpty()&&!Relay.running)hint=group.error();
         else if(grouped)hint="Android подтвердил оба аудиовыхода.";
         else if(share&&!running)hint="Можно добавить устройство без переключения звука.";
@@ -374,9 +394,9 @@ public class MainActivity extends Activity {
             else if(hint.isEmpty())hint="Оба устройства готовы к подключению.";
         }
         if(!hint.contentEquals(message.getText()))message.setText(hint);
-        if(message.getCurrentTextColor()!=(running?MINT:GREY))message.setTextColor(running?MINT:GREY);
-        art.update(grouped?2:(main!=null?1:0)+(ready?1:0),running);
-        String label=waiting?"Проверяем…":running?"Остановить":busy?"Подключаем…":ready?"Синхронизировать звук":
+        if(message.getCurrentTextColor()!=((running||dual)?MINT:GREY))message.setTextColor((running||dual)?MINT:GREY);
+        art.update(grouped?2:(main!=null?1:0)+(ready?1:0),running||dual);
+        String label=dual?"Показать отчёт":waiting?"Проверяем…":running?"Остановить":busy?"Подключаем…":ready?"Синхронизировать звук":
             online&&(!btDenied&&!routeAccess())?"Разрешить доступ":online?"Показать отчёт":"Выбрать второе устройство";
         if(!action.getText().toString().equals(label)){
             action.setText(label);
