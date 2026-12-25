@@ -11,7 +11,7 @@ try {
     $out="build\"+[Guid]::NewGuid().ToString()
     New-Item "$out\classes" -ItemType Directory -Force | Out-Null
     $src='src\main\java\dev\duo\listen'
-    Invoke-BuildStep "$Jdk\bin\javac.exe" @('-encoding','UTF-8','--release','11','-classpath',$Jar,'-d',"$out\classes","$src\MainActivity.java","$src\Relay.java","$src\Routes.java")
+    Invoke-BuildStep "$Jdk\bin\javac.exe" @('-encoding','UTF-8','--release','11','-classpath',$Jar,'-d',"$out\classes","$src\MainActivity.java","$src\Relay.java","$src\Routes.java","$src\SystemGroup.java")
     Invoke-BuildStep "$Jdk\bin\jar.exe" @('cf',"$out\app.jar",'-C',"$out\classes",'.')
     Invoke-BuildStep "$Jdk\bin\java.exe" @('-cp',"$Tools\lib\d8.jar",'com.android.tools.r8.D8','--min-api','29','--lib',$Jar,'--output',$out,"$out\app.jar")
     Invoke-BuildStep "$Tools\aapt2.exe" @('compile','--dir','src/main/res','-o',"$out\res.zip")
