@@ -55,6 +55,23 @@ public class RoutesTest {
         check(Routes.bluetooth(TYPE_BLE_HEADSET),"LE headset");
         check(Routes.bluetooth(TYPE_BLE_SPEAKER),"LE speaker");
         check(!Routes.bluetooth(TYPE_WIRED_HEADSET),"Wired is primary only");
+        Map<String,String> devices=Map.of("b","FreeBuds Pro","c","Redmi");
+        Map<String,String> routes=Map.of("a1","FreeClip 2","b1","FreeBuds Pro","c1","Redmi");
+        Set<String> selected=Set.of("a1"), add=Set.of("b1");
+        check("b1".equals(Routes.addable("b",devices,routes,selected,add)),"Add chosen route");
+        check(Routes.addable("c",devices,routes,selected,add)==null,"Transfer only");
+        check(Routes.addable("b",devices,routes,selected,Set.of())==null,"No selectable route");
+        check(Routes.addable("b",devices,routes,Set.of("b1"),add)==null,"Already active");
+        check(Routes.addable("b",devices,routes,Set.of(),add)==null,"No active route");
+        check(Routes.addable("b",devices,routes,Set.of("a1","c1"),add)==null,"Existing group");
+        check(Routes.addable("b",Map.of("b","Redmi","c","redmi"),routes,selected,Set.of("c1"))==null,"Ambiguous accessory");
+        check(Routes.addable("b",devices,Map.of("b1","FreeBuds Pro","b2","freebuds pro "),selected,add)==null,"Ambiguous system route");
+        check(Routes.addable("gone",devices,routes,selected,add)==null,"Disconnected device");
+        check(Routes.grouped(Set.of("a1","b1"),"a1","b1"),"Confirmed both");
+        check(!Routes.grouped(Set.of("b1"),"a1","b1"),"Switch is not a group");
+        check(!Routes.grouped(Set.of("a1"),"a1","b1"),"No confirmation");
+        check(!Routes.grouped(Set.of("a1","c1"),"a1","b1"),"Wrong group");
+        check(!Routes.grouped(Set.of("a1"),"a1","a1"),"Repeated route");
         System.out.println("PASS: "+checks+" checks, "+names.size()+" recognized output types");
     }
 }
