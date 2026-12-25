@@ -24,6 +24,18 @@ final class Routes {
         }
     }
 
+    static boolean wiredBluetooth(int wired, int radio) {
+        return (radio==TYPE_BLUETOOTH_A2DP || radio==TYPE_BLE_HEADSET) &&
+            (wired==TYPE_WIRED_HEADPHONES || wired==TYPE_WIRED_HEADSET ||
+             wired==TYPE_USB_DEVICE || wired==TYPE_USB_HEADSET ||
+             wired==TYPE_USB_ACCESSORY || wired==TYPE_LINE_ANALOG);
+    }
+
+    // Blocks of 10 ms. First wired, then Bluetooth, then both.
+    static boolean audible(boolean wired, int block) {
+        return block>=0 && block<360 && (block>=240 || wired == (block<120));
+    }
+
     static boolean valid(int a, int b, int actualA, int actualB) {
         return a>0 && b>0 && a!=b && a==actualA && b==actualB;
     }

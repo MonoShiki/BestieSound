@@ -103,7 +103,9 @@ public class MainActivity extends Activity {
         for(AudioDeviceInfo d:list)key+=":"+d.getId();
         if(!key.equals(ids)){
             ids=key;
-            if(list.size()==2 && list.get(1).getId()==first)Collections.reverse(list);
+            if(list.size()==2 && (list.get(1).getId()==first ||
+                (list.get(0).getId()!=first && Routes.wiredBluetooth(list.get(1).getType(),list.get(0).getType()))))
+                Collections.reverse(list);
             first=list.size()>0?list.get(0).getId():-1;
             second=list.size()==2?list.get(1).getId():-1;
             String text=list.size()>2?"Оставьте два выхода из списка.": "Аудиовыходы   "+list.size()+" / 2";
@@ -114,6 +116,9 @@ public class MainActivity extends Activity {
             }
             if(list.isEmpty())text+="\nНет внешних аудиоустройств.";
             else if(list.size()==1)text+="\nНужен второй независимый выход.";
+            if(list.size()==2 && (Routes.wiredBluetooth(list.get(0).getType(),list.get(1).getType()) ||
+                Routes.wiredBluetooth(list.get(1).getType(),list.get(0).getType())))
+                text+="\nТест: кабель → Bluetooth → вместе";
             devices.setText(text);
         }
         boolean active=Relay.running;
@@ -131,25 +136,47 @@ public class MainActivity extends Activity {
         if(b!=-1 && (list.size()!=2 || !(list.get(0).getId()==a && list.get(1).getId()==b ||
             list.get(0).getId()==b && list.get(1).getId()==a))){refresh();return;}
         if(b!=-1 && list.get(0).getId()!=a) Collections.reverse(list);
-        testing=true;cancel=false;Relay.status="Тестовый сигнал • 2 секунды";refresh();
+        final boolean mixed=b!=-1 && (Routes.wiredBluetooth(list.get(0).getType(),list.get(1).getType()) ||
+            Routes.wiredBluetooth(list.get(1).getType(),list.get(0).getType()));
+        testing=true;cancel=false;Relay.status="Проверяем основной выход…";refresh();
         new Thread(()->{
             AudioTrack x=null,y=null;
             try{
                 x=Relay.track(null);x.play();
+                short[] pcm=new short[960],silence=new short[960];
+                int main=a,copy=b;
+                if(mixed){
+                    for(int i=0;i<55&&!cancel;i++)Relay.send(x,silence,960);
+                    if(cancel)return;
+                    int detected=Relay.route(x);
+                    if(detected==b){
+                        main=b;copy=a;Collections.reverse(list);
+                        h.post(()->{first=b;second=a;ids="";});
+                    }else if(detected!=a){
+                        throw new IllegalStateException("Основной выход #"+detected+" вне выбранной пары. Выберите наушники в системе.");
+                    }
+                }
                 if(b!=-1){y=Relay.track(list.get(1));y.play();}
-                short[] pcm=new short[960];
-                for(int block=0;block<220&&!cancel;block++){
-                    if(block>=35 && y!=null && (!Routes.valid(a,b,Relay.route(x),Relay.route(y))))
-                        throw new IllegalStateException("Нет двух отдельных маршрутов. Проверьте порядок выходов.");
+                boolean wiredMain=mixed && Routes.wiredBluetooth(list.get(0).getType(),list.get(1).getType());
+                for(int block=-60;block<(mixed?360:170)&&!cancel;block++){
+                    if(block>=0 && y!=null){
+                        int left=Relay.route(x),right=Relay.route(y);
+                        if(!Routes.valid(main,copy,left,right))
+                            throw new IllegalStateException("Ожидались #"+main+" и #"+copy+" • Android выбрал #"+left+" и #"+right+". Тест остановлен.");
+                    }
+                    if(mixed && block>=0)Relay.status=block<120?"1 / 3   Только кабель":block<240?"2 / 3   Только Bluetooth":"3 / 3   Оба выхода";
                     for(int i=0;i<480;i++){
                         int n=(block%50)*480+i;
-                        double envelope=block<50||n>=14400?0:Math.min(1,Math.min(n,14400-n)/480.0);
+                        double envelope=block<0||n>=14400?0:Math.min(1,Math.min(n,14400-n)/480.0);
                         pcm[2*i]=pcm[2*i+1]=(short)(2400*envelope*Math.sin(2*Math.PI*440*n/48000));
                     }
-                    Relay.send(x,pcm,960);
-                    if(y!=null){y.setVolume(Relay.gain);Relay.send(y,pcm,960);}
+                    Relay.send(x,mixed&&!Routes.audible(wiredMain,block)?silence:pcm,960);
+                    if(y!=null){
+                        y.setVolume(Relay.gain);
+                        Relay.send(y,mixed&&!Routes.audible(!wiredMain,block)?silence:pcm,960);
+                    }
                 }
-                Relay.status=cancel?"Тест прерван":y==null?"Сигнал отправлен на текущий выход":"Два маршрута активны. Слышно на обоих устройствах?";
+                Relay.status=cancel?"Тест прерван":y==null?"Сигнал отправлен на текущий выход":"Основной #"+main+" • Копия #"+copy+". В конце слышно в обоих?";
             }catch(RuntimeException e){Relay.status=e.getMessage()==null?"Ошибка вывода":e.getMessage();}
             finally{if(x!=null)x.release();if(y!=null)y.release();testing=false;}
         }).start();
