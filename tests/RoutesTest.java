@@ -32,6 +32,18 @@ public class RoutesTest {
         check(!Routes.valid(21,22,21,-1),"Copy lost");
         check(!Routes.valid(21,22,21,23),"Device replaced");
         check(!Routes.valid(-1,22,-1,22),"Invalid ID");
+        for(int cable:new int[]{TYPE_WIRED_HEADPHONES,TYPE_WIRED_HEADSET,TYPE_USB_DEVICE,
+                TYPE_USB_HEADSET,TYPE_USB_ACCESSORY,TYPE_LINE_ANALOG})
+            for(int radio:new int[]{TYPE_BLUETOOTH_A2DP,TYPE_BLE_HEADSET}) {
+                check(Routes.wiredBluetooth(cable,radio),"Cable and radio");
+                check(!Routes.wiredBluetooth(radio,cable),"Reversed roles");
+            }
+        check(!Routes.wiredBluetooth(TYPE_USB_DEVICE,TYPE_BLUETOOTH_SCO),"No call channel");
+        check(!Routes.wiredBluetooth(TYPE_BUILTIN_SPEAKER,TYPE_BLUETOOTH_A2DP),"No speaker");
+        for(int block:new int[]{-1,0,119,120,239,240,359,360}){
+            check(Routes.audible(true,block)==((block>=0&&block<120)||(block>=240&&block<360)),"Cable "+block);
+            check(Routes.audible(false,block)==(block>=120&&block<360),"Bluetooth "+block);
+        }
         System.out.println("PASS: "+checks+" checks, "+names.size()+" recognized output types");
     }
 }
