@@ -40,10 +40,12 @@ public class RoutesTest {
             }
         check(!Routes.wiredBluetooth(TYPE_USB_DEVICE,TYPE_BLUETOOTH_SCO),"No call channel");
         check(!Routes.wiredBluetooth(TYPE_BUILTIN_SPEAKER,TYPE_BLUETOOTH_A2DP),"No speaker");
-        for(int block:new int[]{-1,0,119,120,239,240,359,360}){
-            check(Routes.audible(true,block)==((block>=0&&block<120)||(block>=240&&block<360)),"Cable "+block);
-            check(Routes.audible(false,block)==(block>=120&&block<360),"Bluetooth "+block);
-        }
+        check(Routes.other(21,22,21)==22,"Default first");
+        check(Routes.other(21,22,22)==21,"Default second");
+        check(Routes.other(21,22,23)==-1,"Unexpected default");
+        check(Routes.other(21,21,21)==-1,"Single route");
+        check(Routes.other(-1,22,22)==-1,"Missing route");
+        check(Routes.other(21,22,-1)==-1,"Pending default");
         System.out.println("PASS: "+checks+" checks, "+names.size()+" recognized output types");
     }
 }
