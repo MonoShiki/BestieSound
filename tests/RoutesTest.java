@@ -40,12 +40,21 @@ public class RoutesTest {
             }
         check(!Routes.wiredBluetooth(TYPE_USB_DEVICE,TYPE_BLUETOOTH_SCO),"No call channel");
         check(!Routes.wiredBluetooth(TYPE_BUILTIN_SPEAKER,TYPE_BLUETOOTH_A2DP),"No speaker");
-        check(Routes.other(21,22,21)==22,"Default first");
-        check(Routes.other(21,22,22)==21,"Default second");
-        check(Routes.other(21,22,23)==-1,"Unexpected default");
-        check(Routes.other(21,21,21)==-1,"Single route");
-        check(Routes.other(-1,22,22)==-1,"Missing route");
-        check(Routes.other(21,22,-1)==-1,"Pending default");
+        check(Routes.matchesSelection(21,22,21,"B","B"),"Chosen second");
+        check(!Routes.matchesSelection(21,22,22,"B","B"),"No silent swap");
+        check(!Routes.matchesSelection(21,22,23,"B","B"),"Changed default");
+        check(!Routes.matchesSelection(21,21,21,"B","B"),"Duplicate");
+        check(!Routes.matchesSelection(21,22,21,"B","C"),"Reused port");
+        check(!Routes.matchesSelection(21,-1,21,"B","B"),"No output");
+        check(!Routes.matchesSelection(-1,22,-1,"B","B"),"No primary");
+        check(!Routes.matchesSelection(21,22,21,"",""),"No choice");
+        check(Routes.key("ab:cd",2).equals(Routes.key("AB:CD",3)),"Address identity");
+        check(!Routes.key("",2).equals(Routes.key("",3)),"Hidden addresses");
+        check(!Routes.key("02:00:00:00:00:00",2).equals(Routes.key("",3)),"Redacted address");
+        check(Routes.bluetooth(TYPE_BLUETOOTH_A2DP),"A2DP");
+        check(Routes.bluetooth(TYPE_BLE_HEADSET),"LE headset");
+        check(Routes.bluetooth(TYPE_BLE_SPEAKER),"LE speaker");
+        check(!Routes.bluetooth(TYPE_WIRED_HEADSET),"Wired is primary only");
         System.out.println("PASS: "+checks+" checks, "+names.size()+" recognized output types");
     }
 }
