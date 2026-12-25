@@ -1,0 +1,34 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test routes and build debug APK
+        shell: pwsh
+        run: |
+          $sdk = $env:ANDROID_HOME
+          $jar = "$sdk\platforms\android-35\android.jar"
+          $tools = "$sdk\build-tools\35.0.0"
+          if (!(Test-Path $jar) -or !(Test-Path "$tools\aapt2.exe")) {
+            & "$sdk\cmdline-tools\latest\bin\sdkmanager.bat" "platforms;android-35" "build-tools;35.0.0"
+            if ($LASTEXITCODE) { throw 'Android SDK setup failed' }
+          }
+          $jdk = $env:JAVA_HOME_17_X64
+          ./tests/run.ps1 -Jar $jar -Jdk $jdk
+          ./build.ps1 -Jar $jar -Tools $tools -Jdk $jdk
+          Rename-Item Duo.apk BestieSound-ci.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BestieSound-debug-${{ github.run_number }}
+          path: BestieSound-ci.apk
+          if-no-files-found: error
