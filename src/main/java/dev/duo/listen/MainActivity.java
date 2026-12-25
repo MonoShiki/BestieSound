@@ -2,9 +2,10 @@ package dev.duo.listen;
 
 import android.app.*;
 import android.content.*;
+import android.graphics.*;
+import android.graphics.drawable.*;
 import android.media.*;
 import android.media.projection.*;
-import android.graphics.drawable.GradientDrawable;
 import android.os.*;
 import android.provider.Settings;
 import android.view.*;
@@ -12,173 +13,198 @@ import android.widget.*;
 import java.util.*;
 
 public class MainActivity extends Activity {
+    private static final int BG=0xff17181e,PANEL=0xff252630,WHITE=0xfffafaff,
+        GREY=0xffb3b5c6,PURPLE=0xff6266ed,LILAC=0xffb0b3ff,MINT=0xff75e4c4;
+    private static final String AUDIO=android.Manifest.permission.RECORD_AUDIO;
     private final Handler h=new Handler(Looper.getMainLooper());
-    private TextView line,devices;
-    private Button start,test,swap;
-    private CheckBox speaker;
-    private int first=-1,second=-1;
-    private volatile boolean testing;
-    private volatile boolean cancel;
-    private String ids="";
-    private static final int MINT=0xff87f5cf, INK=0xff10151c, TEXT=0xfff4f6ff, MUTED=0xffb7c1d0;
+    private final TextView[] names=new TextView[2],types=new TextView[2],dots=new TextView[2];
+    private Button action;
+    private TextView message;
+    private PairArt art;
+    private int first,second;
+    private String previous=null;
+    private boolean requested,denied,busy;
     private int dp(int x){return Math.round(x*getResources().getDisplayMetrics().density);}
-    private GradientDrawable bg(int color){
-        GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(18));return g;
+    private GradientDrawable shape(int color,int radius){
+        GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(radius));return g;
+    }
+    private LinearLayout box(boolean row){
+        LinearLayout l=new LinearLayout(this);
+        l.setOrientation(row?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+        l.setGravity(Gravity.CENTER_VERTICAL);return l;
     }
     private void add(LinearLayout p,View v,int gap){
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(gap);p.addView(v,lp);
     }
-    private TextView label(LinearLayout p,String text,int size,int color,int gap){
-        TextView t=new TextView(this);t.setText(text);t.setTextColor(color);t.setTextSize(size);
-        t.setLineSpacing(0,1.08f);add(p,t,gap);return t;
+    private TextView text(String value,int size,int color,boolean bold){
+        TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);
+        if(bold)t.setTypeface(Typeface.DEFAULT_BOLD);
+        return t;
     }
-    private Button button(LinearLayout p,String title,boolean primary,View.OnClickListener action){
-        Button b=new Button(this);b.setAllCaps(false);b.setText(title);b.setTextSize(16);
-        b.setBackground(bg(primary?MINT:0xff293443));b.setTextColor(primary?INK:TEXT);
-        b.setMinHeight(dp(50));b.setOnClickListener(action);add(p,b,10);return b;
+    private void row(LinearLayout parent,int i){
+        LinearLayout row=box(true);
+        row.setPadding(dp(16),dp(15),dp(16),dp(15));
+        TextView number=text("0"+(i+1),14,LILAC,true);
+        number.setBackground(shape(0xff393b5e,14));number.setGravity(Gravity.CENTER);
+        row.addView(number,dp(42),dp(42));
+        LinearLayout content=box(false);
+        content.setPadding(dp(14),0,dp(8),0);
+        names[i]=text("",16,WHITE,true);
+        names[i].setMaxLines(2);names[i].setEllipsize(android.text.TextUtils.TruncateAt.END);
+        types[i]=text("",13,GREY,false);
+        add(content,names[i],0);add(content,types[i],3);
+        row.addView(content,new LinearLayout.LayoutParams(0,-2,1));
+        dots[i]=text("",1,WHITE,false);row.addView(dots[i],dp(9),dp(9));
+        add(parent,row,0);
     }
-    public void onCreate(Bundle state){
+    @Override public void onCreate(Bundle state){
         super.onCreate(state);
-        getWindow().setStatusBarColor(INK);getWindow().setNavigationBarColor(INK);
-        ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(INK);
-        LinearLayout p=new LinearLayout(this);p.setOrientation(LinearLayout.VERTICAL);
-        int pad=dp(22);p.setPadding(pad,pad,pad,pad);scroll.addView(p);
-        label(p,"DUALSOUND    /    AUDIO",12,MINT,0).setLetterSpacing(.14f);
-        label(p,"Слушаем вдвоём",30,TEXT,8).setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        label(p,"Подключите наушники или колонки. Основной выход поставьте первым.",15,MUTED,6);
-        devices=label(p,"",16,TEXT,18);devices.setBackground(bg(0xff1d2834));
-        devices.setPadding(pad,pad,pad,pad);
-        button(p,"Настройки Bluetooth",false,v->{
-            try{startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));}
-            catch(ActivityNotFoundException e){startActivity(new Intent(Settings.ACTION_SETTINGS));}
-        });
-        speaker=new CheckBox(this);
-        speaker.setText("Включить в список встроенный динамик");
-        speaker.setTextColor(TEXT);speaker.setMinHeight(dp(44));add(p,speaker,6);
-        speaker.setOnCheckedChangeListener((v,checked)->refresh());
-        swap=button(p,"Поменять выходы местами",false,v->{
-            int id=first;first=second;second=id;ids="";refresh();
-        });
-        label(p,"Громкость копии",14,MUTED,18);
-        SeekBar volume=new SeekBar(this);volume.setMax(100);volume.setProgress(Math.round(Relay.gain*100));
-        volume.setMinimumHeight(dp(40));
-        volume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-            public void onProgressChanged(SeekBar s,int n,boolean user){Relay.gain=n/100f;}
-            public void onStartTrackingTouch(SeekBar s){}
-            public void onStopTrackingTouch(SeekBar s){}
-        });add(p,volume,0);
-        line=label(p,"",15,MINT,6);line.setMinLines(2);
-        start=button(p,"Начать передачу",true,v->{
-            if(Relay.running){stopService(new Intent(this,Relay.class));return;}
-            if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=0)
-                requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},10);
-            else consent();
-        });
-        test=button(p,"",false,v->tone());
-        label(p,"Передача работает в фоне. Android запросит доступ к аудио и трансляции экрана. Приложение использует только звук разрешённых приложений и ничего не сохраняет.",13,MUTED,16);
-        label(p,"Экспериментальный режим • Возможна задержка копии. Тест без двух выходов прозвучит на текущем устройстве.",13,MUTED,10);
+        if(state!=null){first=state.getInt("a");second=state.getInt("b");requested=state.getBoolean("requested");}
+        getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
+        ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(BG);scroll.setFillViewport(true);
+        LinearLayout p=box(false);p.setGravity(Gravity.CENTER_HORIZONTAL);
+        int side=Math.max(dp(20),(getResources().getDisplayMetrics().widthPixels-dp(510))/2);
+        p.setPadding(side,dp(24),side,dp(24));scroll.addView(p);
+        LinearLayout top=box(true);
+        ImageView logo=new ImageView(this);logo.setImageResource(getApplicationInfo().icon);
+        top.addView(logo,dp(36),dp(36));
+        TextView brand=text("BestieSound",21,WHITE,true);brand.setPadding(dp(11),0,0,0);top.addView(brand);
+        add(p,top,0);
+        art=new PairArt();p.addView(art,-1,dp(164));
+        TextView title=text("Слушаем вдвоём",27,WHITE,true);title.setGravity(Gravity.CENTER);add(p,title,0);
+        message=text("",15,GREY,false);message.setGravity(Gravity.CENTER);message.setMinLines(2);
+        message.setPadding(dp(6),0,dp(6),0);add(p,message,8);
+        LinearLayout panel=box(false);panel.setBackground(shape(PANEL,22));add(p,panel,22);
+        row(panel,0);
+        View divider=new View(this);divider.setBackgroundColor(0xff383a46);
+        LinearLayout.LayoutParams cut=new LinearLayout.LayoutParams(-1,dp(1));cut.setMargins(dp(72),0,dp(18),0);
+        panel.addView(divider,cut);row(panel,1);
+        action=new Button(this);action.setAllCaps(false);action.setTextSize(16);action.setTextColor(WHITE);
+        action.setTypeface(Typeface.DEFAULT_BOLD);action.setMinHeight(dp(56));action.setElevation(0);
+        action.setOnClickListener(v->sync());add(p,action,24);
         setContentView(scroll);
     }
+    @Override protected void onSaveInstanceState(Bundle out){
+        super.onSaveInstanceState(out);out.putInt("a",first);out.putInt("b",second);out.putBoolean("requested",requested);
+    }
+
+    private List<AudioDeviceInfo> devices(){
+        List<AudioDeviceInfo> ds=Relay.outputs(this,false);
+        if(ds.size()==2 && Routes.wiredBluetooth(ds.get(1).getType(),ds.get(0).getType()))Collections.reverse(ds);
+        return ds;
+    }
+    private void sync(){
+        if(Relay.running){stopService(new Intent(this,Relay.class));return;}
+        List<AudioDeviceInfo> ds=devices();
+        if(ds.size()!=2){
+            try{startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));}
+            catch(ActivityNotFoundException e){startActivity(new Intent(Settings.ACTION_SETTINGS));}
+            return;
+        }
+        first=ds.get(0).getId();second=ds.get(1).getId();
+        Relay.status="";
+        if(checkSelfPermission(AUDIO)==0){consent();return;}
+        if(getPreferences(0).getBoolean("asked",false)&&!shouldShowRequestPermissionRationale(AUDIO)){
+            denied=true;
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.parse("package:"+getPackageName())));
+            return;
+        }
+        requested=true;
+        requestPermissions(new String[]{AUDIO},10);
+    }
     private void consent(){
-        startActivityForResult(getSystemService(MediaProjectionManager.class).createScreenCaptureIntent(),11);
+        requested=false;denied=false;
+        try{startActivityForResult(getSystemService(MediaProjectionManager.class).createScreenCaptureIntent(),11);}
+        catch(ActivityNotFoundException e){Relay.status="Захват аудио недоступен на этом устройстве.";}
     }
-    public void onRequestPermissionsResult(int code,String[] p,int[] grant){
+    @Override public void onRequestPermissionsResult(int code,String[] p,int[] grant){
         super.onRequestPermissionsResult(code,p,grant);
-        if(code==10 && grant.length>0 && grant[0]==0) consent();
-        else Relay.status="Доступ к аудио не предоставлен";
+        if(code!=10||!requested)return;
+        requested=false;
+        if(grant.length==0)return;
+        getPreferences(0).edit().putBoolean("asked",true).apply();
+        if(grant[0]==0)consent();else denied=true;
     }
-    protected void onActivityResult(int code,int result,Intent data){
+    @Override protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
         if(code!=11)return;
-        if(result!=RESULT_OK || data==null){Relay.status="Передача отменена";return;}
-        startForegroundService(new Intent(this,Relay.class).putExtra("token",data)
-            .putExtra("first",first).putExtra("second",second));
-    }
-    private final Runnable tick=new Runnable(){public void run(){refresh();h.postDelayed(this,450);}};
-    protected void onResume(){super.onResume();tick.run();}
-    protected void onPause(){h.removeCallbacks(tick);cancel=true;super.onPause();}
-    private void refresh(){
-        List<AudioDeviceInfo> list=Relay.outputs(this,speaker.isChecked());
-        String key="out";
-        for(AudioDeviceInfo d:list)key+=":"+d.getId();
-        if(!key.equals(ids)){
-            ids=key;
-            if(list.size()==2 && (list.get(1).getId()==first ||
-                (list.get(0).getId()!=first && Routes.wiredBluetooth(list.get(1).getType(),list.get(0).getType()))))
-                Collections.reverse(list);
-            first=list.size()>0?list.get(0).getId():-1;
-            second=list.size()==2?list.get(1).getId():-1;
-            String text=list.size()>2?"Оставьте два выхода из списка.": "Аудиовыходы   "+list.size()+" / 2";
-            for(int i=0;i<list.size();i++){
-                AudioDeviceInfo d=list.get(i);
-                text+="\n"+(i+1)+"   "+Routes.label(d.getType(),true)+"  ·  #"+d.getId();
-                if(d.getType()!=AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)text+="\n"+d.getProductName();
-            }
-            if(list.isEmpty())text+="\nНет внешних аудиоустройств.";
-            else if(list.size()==1)text+="\nНужен второй независимый выход.";
-            if(list.size()==2 && (Routes.wiredBluetooth(list.get(0).getType(),list.get(1).getType()) ||
-                Routes.wiredBluetooth(list.get(1).getType(),list.get(0).getType())))
-                text+="\nТест: кабель → Bluetooth → вместе";
-            devices.setText(text);
+        if(result!=RESULT_OK||data==null){Relay.status="Чтобы делиться звуком, подтвердите системный запрос.";return;}
+        List<AudioDeviceInfo> ds=devices();
+        if(ds.size()!=2 || Routes.other(first,second,ds.get(0).getId())!=ds.get(1).getId()){
+            Relay.status="Устройства изменились. Повторите подключение.";return;
         }
-        boolean active=Relay.running;
-        start.setEnabled(active||second!=-1&&!testing);start.setAlpha(start.isEnabled()?1f:.45f);
-        start.setText(active?"Остановить передачу":"Начать передачу");
-        swap.setVisibility(second!=-1&&!active&&!testing?View.VISIBLE:View.GONE);
-        speaker.setEnabled(!active&&!testing);
-        test.setEnabled(!active&&!testing);
-        test.setText(testing?"Проверяем…":second==-1?"Проверить текущий выход":"Проверить оба выхода");
-        line.setText(Relay.status);
+        busy=true;
+        try{startForegroundService(new Intent(this,Relay.class).putExtra("token",data)
+            .putExtra("first",first).putExtra("second",second));}
+        catch(RuntimeException e){busy=false;Relay.status="Не удалось начать передачу. Повторите попытку.";}
+        h.postDelayed(()->busy=false,1500);
     }
-    private void tone(){
-        List<AudioDeviceInfo> list=Relay.outputs(this,speaker.isChecked());
-        final int a=first,b=second;
-        if(b!=-1 && (list.size()!=2 || !(list.get(0).getId()==a && list.get(1).getId()==b ||
-            list.get(0).getId()==b && list.get(1).getId()==a))){refresh();return;}
-        if(b!=-1 && list.get(0).getId()!=a) Collections.reverse(list);
-        final boolean mixed=b!=-1 && (Routes.wiredBluetooth(list.get(0).getType(),list.get(1).getType()) ||
-            Routes.wiredBluetooth(list.get(1).getType(),list.get(0).getType()));
-        testing=true;cancel=false;Relay.status="Проверяем основной выход…";refresh();
-        new Thread(()->{
-            AudioTrack x=null,y=null;
-            try{
-                x=Relay.track(null);x.play();
-                short[] pcm=new short[960],silence=new short[960];
-                int main=a,copy=b;
-                if(mixed){
-                    for(int i=0;i<55&&!cancel;i++)Relay.send(x,silence,960);
-                    if(cancel)return;
-                    int detected=Relay.route(x);
-                    if(detected==b){
-                        main=b;copy=a;Collections.reverse(list);
-                        h.post(()->{first=b;second=a;ids="";});
-                    }else if(detected!=a){
-                        throw new IllegalStateException("Основной выход #"+detected+" вне выбранной пары. Выберите наушники в системе.");
-                    }
-                }
-                if(b!=-1){y=Relay.track(list.get(1));y.play();}
-                boolean wiredMain=mixed && Routes.wiredBluetooth(list.get(0).getType(),list.get(1).getType());
-                for(int block=-60;block<(mixed?360:170)&&!cancel;block++){
-                    if(block>=0 && y!=null){
-                        int left=Relay.route(x),right=Relay.route(y);
-                        if(!Routes.valid(main,copy,left,right))
-                            throw new IllegalStateException("Ожидались #"+main+" и #"+copy+" • Android выбрал #"+left+" и #"+right+". Тест остановлен.");
-                    }
-                    if(mixed && block>=0)Relay.status=block<120?"1 / 3   Только кабель":block<240?"2 / 3   Только Bluetooth":"3 / 3   Оба выхода";
-                    for(int i=0;i<480;i++){
-                        int n=(block%50)*480+i;
-                        double envelope=block<0||n>=14400?0:Math.min(1,Math.min(n,14400-n)/480.0);
-                        pcm[2*i]=pcm[2*i+1]=(short)(2400*envelope*Math.sin(2*Math.PI*440*n/48000));
-                    }
-                    Relay.send(x,mixed&&!Routes.audible(wiredMain,block)?silence:pcm,960);
-                    if(y!=null){
-                        y.setVolume(Relay.gain);
-                        Relay.send(y,mixed&&!Routes.audible(!wiredMain,block)?silence:pcm,960);
-                    }
-                }
-                Relay.status=cancel?"Тест прерван":y==null?"Сигнал отправлен на текущий выход":"Основной #"+main+" • Копия #"+copy+". В конце слышно в обоих?";
-            }catch(RuntimeException e){Relay.status=e.getMessage()==null?"Ошибка вывода":e.getMessage();}
-            finally{if(x!=null)x.release();if(y!=null)y.release();testing=false;}
-        }).start();
+    private final Runnable tick=new Runnable(){public void run(){refresh();h.postDelayed(this,500);}};
+    @Override protected void onResume(){super.onResume();tick.run();}
+    @Override protected void onPause(){h.removeCallbacks(tick);super.onPause();}
+    private void refresh(){
+        List<AudioDeviceInfo> ds=devices();
+        boolean running=Relay.running;
+        if(running)busy=false;
+        if(checkSelfPermission(AUDIO)==0)denied=false;
+        String key="";
+        for(AudioDeviceInfo d:ds)key+="/"+d.getId()+d.getProductName();
+        boolean changed=!key.equals(previous);
+        if(changed && previous!=null && !running && !busy) Relay.status="";
+        previous=key;
+        if(changed)for(int i=0;i<2;i++){
+            boolean present=i<ds.size();
+            AudioDeviceInfo d=present?ds.get(i):null;
+            String name=present?d.getProductName().toString():(i==0?"Первое устройство":"Второе устройство");
+            String type=present?Routes.label(d.getType(),false):"Ожидание подключения";
+            if(present&&(name.isEmpty()||name.equals(Build.MODEL))){name=type;type="Доступно";}
+            names[i].setText(name);names[i].setTextColor(present?WHITE:GREY);types[i].setText(type);
+            dots[i].setBackground(shape(present?MINT:0xff666978,6));
+        }
+        int count=ds.size();
+        String hint=Relay.status;
+        if(!running){
+            if(count==0)hint="Подключите две пары наушников или колонки.";
+            else if(count==1)hint="Android даёт один выход. Для второй пары попробуйте кабель или USB-C.";
+            else if(count>2)hint="Оставьте подключёнными только два аудиоустройства.";
+            else if(denied)hint="Разрешите доступ к микрофону в настройках. Приложение берёт только звук плеера.";
+            else if(hint.isEmpty())hint="Оба устройства доступны. Подтвердите запросы Android для передачи звука.";
+        }
+        if(!hint.contentEquals(message.getText()))message.setText(hint);
+        if(message.getCurrentTextColor()!=(running?MINT:GREY))message.setTextColor(running?MINT:GREY);
+        art.update(count,running);
+        String label=running?"Остановить":busy?"Подключаем…":count==2?"Синхронизировать звук":"Подключить устройства";
+        if(!action.getText().toString().equals(label)){
+            action.setText(label);
+            action.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x33ffffff),
+                shape(running?0xff434558:PURPLE,18),null));
+        }
+        action.setEnabled(!busy);
+    }
+
+    private class PairArt extends View {
+        final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
+        int connected=-1; boolean live;
+        PairArt(){super(MainActivity.this);}
+        void update(int n,boolean on){if(n!=connected||on!=live){connected=n;live=on;invalidate();}}
+        protected void onDraw(Canvas c){
+            float scale=Math.min(getWidth()/315f,getHeight()/155f);
+            c.translate(getWidth()/2f,getHeight()/2f+dp(4));c.scale(scale,scale);
+            pen.setStrokeCap(Paint.Cap.ROUND);
+            for(int i=0;i<2;i++){
+                float x=i==0?-92:92;
+                pen.setStyle(Paint.Style.FILL);pen.setColor(i<connected?0xff303253:0xff262831);c.drawCircle(x,0,43,pen);
+                pen.setStyle(Paint.Style.STROKE);pen.setStrokeWidth(4);pen.setColor(i<connected?(live?MINT:LILAC):0xff898ba2);
+                c.drawArc(x-19,-20,x+19,18,180,180,false,pen);
+                for(int s:new int[]{-1,1})c.drawRoundRect(x+s*15-4,-2,x+s*15+4,15,4,4,pen);
+            }
+            pen.setStrokeWidth(4);
+            int[] heights={3,7,13,6,20,11,5,15,8,4,2};
+            for(int i=0;i<heights.length;i++){
+                pen.setColor(live?MINT:(i<connected*6?0xff8385ff:0xff494b62));
+                c.drawLine((i-5)*7,-heights[i],(i-5)*7,heights[i],pen);
+            }
+        }
     }
 }

@@ -8,9 +8,9 @@ import android.os.*;
 import java.util.*;
 
 public class Relay extends Service {
-    static volatile String status = "Готов к проверке";
+    static volatile String status = "";
     static volatile boolean running;
-    static volatile float gain = .55f;
+    private volatile boolean failed;
     private volatile boolean closing;
     private MediaProjection projection;
     private Thread worker;
@@ -60,13 +60,13 @@ public class Relay extends Service {
         }
         if(running) return START_NOT_STICKY;
         running=true;
-        status="Проверяем выходы…";
+        status="Соединяем устройства…";
         try {
             getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel("relay","Передача аудио",NotificationManager.IMPORTANCE_LOW));
             PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,Relay.class).setAction("stop"),PendingIntent.FLAG_IMMUTABLE);
             startForeground(11,new Notification.Builder(this,"relay")
-                .setContentTitle("DualSound • передача звука").setSmallIcon(android.R.drawable.ic_media_play)
+                .setContentTitle("BestieSound • передача звука").setSmallIcon(android.R.drawable.ic_media_play)
                 .setOngoing(true).addAction(new Notification.Action.Builder(null,"Остановить",stop).build()).build());
             projection=getSystemService(MediaProjectionManager.class).getMediaProjection(Activity.RESULT_OK,
                 (Intent)i.getParcelableExtra("token"));
@@ -76,7 +76,8 @@ public class Relay extends Service {
             worker=new Thread(()->pump(i.getIntExtra("first",-1),i.getIntExtra("second",-1)));
             worker.start();
         } catch(RuntimeException e) {
-            status="Не удалось начать захват. Проверьте разрешения.";
+            failed=true;
+            status="Не удалось получить доступ к звуку. Попробуйте ещё раз.";
             stopSelf();
         }
         return START_NOT_STICKY;
@@ -86,9 +87,22 @@ public class Relay extends Service {
         AudioRecord input=null;
         AudioTrack monitor=null,copy=null;
         try {
+            short[] silence=new short[960], pcm=new short[960];
+            monitor=track(null);
+            monitor.play();
+            int active=-1, other=-1;
+            for(int n=0;n<100 && !closing;n++){
+                send(monitor,silence,960);
+                active=route(monitor);
+                other=Routes.other(first,second,active);
+                if(n>=25 && other>0) break;
+            }
+            if(closing)return;
             AudioDeviceInfo dest=null;
-            for(AudioDeviceInfo d:outputs(this,true)) if(d.getId()==second) dest=d;
-            if(dest==null || first==second) throw new IllegalStateException("Второй выход недоступен");
+            for(AudioDeviceInfo d:outputs(this,false)) if(d.getId()==other) dest=d;
+            if(dest==null) throw new IllegalStateException("Выберите наушники для воспроизведения в Android.");
+            first=active;
+            second=other;
             AudioPlaybackCaptureConfiguration config=new AudioPlaybackCaptureConfiguration.Builder(projection)
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA).addMatchingUsage(AudioAttributes.USAGE_GAME)
                 .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).excludeUid(android.os.Process.myUid()).build();
@@ -97,17 +111,16 @@ public class Relay extends Service {
                     .setChannelMask(AudioFormat.CHANNEL_IN_STEREO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
                 .setBufferSizeInBytes(Math.max(38400,AudioRecord.getMinBufferSize(48000,AudioFormat.CHANNEL_IN_STEREO,2))).build();
             // The source app already plays on the default route. Probe it with silence.
-            monitor=track(null);
             copy=track(dest);
-            monitor.play();
             copy.play();
-            short[] silence=new short[960], pcm=new short[960];
-            for(int n=0;n<35 && !closing;n++){
+            for(int n=0;n<100 && !closing;n++){
                 send(monitor,silence,960);
                 send(copy,silence,960);
+                if(n>=35 && Routes.valid(first,second,route(monitor),route(copy)))break;
             }
+            if(closing)return;
             if(!Routes.valid(first,second,route(monitor),route(copy)))
-                throw new IllegalStateException("Нет раздельной маршрутизации. Проверьте порядок выходов.");
+                throw new IllegalStateException("Android не разрешает звук на этих двух устройствах одновременно.");
             input.startRecording();
             long last=0;
             while(!closing) {
@@ -116,14 +129,16 @@ public class Relay extends Service {
                 if(!Routes.valid(first,second,route(monitor),route(copy)))
                     throw new IllegalStateException("Маршрут изменился. Передача остановлена.");
                 for(int n=0;n<count;n++) if(Math.abs(pcm[n])>8){last=SystemClock.elapsedRealtime();break;}
-                status=last!=0 && SystemClock.elapsedRealtime()-last<1500 ? "Передаём звук на второй выход" : "Нет сигнала. Включите видео с разрешённым захватом.";
-                copy.setVolume(gain);
+                status=last!=0 && SystemClock.elapsedRealtime()-last<1500 ? "Передаём звук на оба устройства" : "Ждём звук из плеера";
                 send(monitor,silence,count);
                 send(copy,pcm,count);
             }
         } catch(RuntimeException e) {
-            if(!closing) status=e instanceof IllegalStateException && e.getMessage()!=null ?
-                e.getMessage() : "Система отклонила передачу звука";
+            if(!closing) {
+                failed=true;
+                status=e instanceof IllegalStateException && e.getMessage()!=null ?
+                    e.getMessage() : "Система отклонила передачу звука";
+            }
         } finally {
             if(input!=null) input.release();
             if(copy!=null) copy.release();
@@ -135,8 +150,7 @@ public class Relay extends Service {
     public void onDestroy(){
         closing=true;
         if(projection!=null) projection.stop();
-        if(status.startsWith("Передаём")||status.startsWith("Нет сигнала")||status.startsWith("Проверяем"))
-            status="Передача остановлена";
+        if(!failed) status="";
         running=false;
         super.onDestroy();
     }

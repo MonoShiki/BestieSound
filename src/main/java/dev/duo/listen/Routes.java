@@ -31,9 +31,11 @@ final class Routes {
              wired==TYPE_USB_ACCESSORY || wired==TYPE_LINE_ANALOG);
     }
 
-    // Blocks of 10 ms. First wired, then Bluetooth, then both.
-    static boolean audible(boolean wired, int block) {
-        return block>=0 && block<360 && (block>=240 || wired == (block<120));
+    static int other(int a, int b, int active) {
+        if (a<=0 || b<=0 || a==b) return -1;
+        if (active==a) return b;
+        if (active==b) return a;
+        return -1;
     }
 
     static boolean valid(int a, int b, int actualA, int actualB) {
