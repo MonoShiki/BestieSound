@@ -1,8 +1,33 @@
 package dev.duo.listen;
 
 import static android.media.AudioDeviceInfo.*;
+import java.util.*;
 
 final class Routes {
+    // The public router does not expose a Bluetooth address. Reject ambiguous names.
+    static String uniqueId(Map<String,String> names,String name) {
+        if(name==null || name.trim().isEmpty())return null;
+        String result=null;
+        for(Map.Entry<String,String> entry:names.entrySet()){
+            if(!entry.getValue().trim().equalsIgnoreCase(name.trim()))continue;
+            if(result!=null)return null;
+            result=entry.getKey();
+        }
+        return result;
+    }
+
+    static String addable(String key,Map<String,String> devices,Map<String,String> routes,
+            Set<String> selected,Set<String> selectable) {
+        String name=devices.get(key);
+        if(name==null || !key.equals(uniqueId(devices,name)) || selected.size()!=1)return null;
+        String id=uniqueId(routes,name);
+        return id!=null && !selected.contains(id) && selectable.contains(id)?id:null;
+    }
+
+    static boolean grouped(Set<String> selected,String primary,String target) {
+        return primary!=null && target!=null && !primary.equals(target)
+            && selected.contains(primary) && selected.contains(target);
+    }
     static String label(int type, boolean speaker) {
         switch(type) {
             case TYPE_BUILTIN_SPEAKER: return speaker ? "Встроенный динамик" : null;

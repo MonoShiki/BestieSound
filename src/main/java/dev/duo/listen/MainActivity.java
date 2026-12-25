@@ -25,6 +25,18 @@ public class MainActivity extends Activity {
     private int first,second;
     private String previous=null;
     private boolean requested,denied,busy;
+    private final SystemGroup group=new SystemGroup();
+    private static final String SCAN=android.Manifest.permission.BLUETOOTH_SCAN;
+    private boolean routeAccess(){return Build.VERSION.SDK_INT<31 || (allowed() && checkSelfPermission(SCAN)==0);}
+    private void report(){
+        group.read();
+        String info="Android "+Build.VERSION.RELEASE+" · BestieSound 0.6\n"+
+            "Доступ Bluetooth: "+(routeAccess()?"есть":"ограничен")+"\n"+
+            "Внешние аудиовыходы: "+Relay.outputs(this,false).size()+"\n"+
+            "Второе устройство: "+(chosenName.isEmpty()?"не выбрано":chosenName)+"\n\n"+group.report();
+        new AlertDialog.Builder(this).setTitle("Проверка MediaRouter2").setMessage(info)
+            .setPositiveButton("Закрыть",null).show();
+    }
     private int dp(int x){return Math.round(x*getResources().getDisplayMetrics().density);}
     private GradientDrawable shape(int color,int radius){
         GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(radius));return g;
@@ -68,6 +80,7 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         if(state!=null){first=state.getInt("a");second=state.getInt("b");requested=state.getBoolean("requested");}
         if(state!=null){
+            group.restore(state);
             chosen=state.getString("chosen","");chosenName=state.getString("chosenName","");
             requestedList=state.getBoolean("requestedList");
         }
@@ -81,6 +94,7 @@ public class MainActivity extends Activity {
         ImageView logo=new ImageView(this);logo.setImageResource(getApplicationInfo().icon);
         top.addView(logo,dp(36),dp(36));
         TextView brand=text("BestieSound",21,WHITE,true);brand.setPadding(dp(11),0,0,0);top.addView(brand);
+        top.setOnLongClickListener(v->{report();return true;});
         add(p,top,0);
         art=new PairArt();p.addView(art,-1,dp(164));
         TextView title=text("Слушаем вдвоём",27,WHITE,true);title.setGravity(Gravity.CENTER);add(p,title,0);
@@ -97,6 +111,7 @@ public class MainActivity extends Activity {
         setContentView(scroll);
     }
     @Override protected void onSaveInstanceState(Bundle out){
+        group.save(out);
         out.putString("chosen",chosen);out.putString("chosenName",chosenName);out.putBoolean("requestedList",requestedList);
         super.onSaveInstanceState(out);out.putInt("a",first);out.putInt("b",second);out.putBoolean("requested",requested);
     }
@@ -138,16 +153,17 @@ public class MainActivity extends Activity {
         }catch(SecurityException ignored){pending.clear();}
     }
     @Override protected void onDestroy(){
+        group.close();
         if(picker!=null)picker.dismiss();
         if(adapter!=null)for(Map.Entry<Integer,BluetoothProfile> e:new HashMap<>(profiles).entrySet())
             adapter.closeProfileProxy(e.getKey(),e.getValue());
         super.onDestroy();
     }
     private void choose(){
-        if(Relay.running||busy)return;
-        if(!allowed()&&!btDenied){
+        if(Relay.running||busy||group.active()||group.waiting())return;
+        if(!routeAccess()&&!btDenied){
             requestedList=true;
-            requestPermissions(new String[]{CONNECT},12);
+            requestPermissions(new String[]{CONNECT,SCAN},12);
             return;
         }
         connectProfiles();
@@ -171,20 +187,23 @@ public class MainActivity extends Activity {
     }
     private void renderPicker(){
         if(items==null)return;
-        String next=connected.toString()+ports.keySet()+chosen+allowed();
+        String next=connected.toString()+ports.keySet()+chosen+routeAccess()+group.report();
         if(next.equals(dialogKey))return;
         dialogKey=next;items.removeAllViews();
-        if(!allowed())add(items,text("Без разрешения «Устройства поблизости» видны только доступные аудиовыходы.",14,GREY,false),8);
+        if(!routeAccess())add(items,text("Для проверки совместного звука разрешите доступ к устройствам поблизости.",14,GREY,false),8);
         if(connected.isEmpty())add(items,text("Других подключённых Bluetooth-наушников или колонок нет.",15,GREY,false),10);
         for(Map.Entry<String,String> entry:connected.entrySet()){
             String id=entry.getKey(),name=entry.getValue();
             LinearLayout option=box(false);option.setPadding(dp(14),dp(12),dp(14),dp(12));
             option.setBackground(shape(id.equals(chosen)?0xff393b5e:BG,16));
             add(option,text(name,16,WHITE,true),0);
-            boolean usable=ports.containsKey(id);
-            add(option,text(usable?"Доступно для звука":"Подключено • нет отдельного выхода",13,usable?MINT:GREY,false),4);
+            boolean share=group.candidate(id,connected)!=null;
+            boolean usable=share||ports.containsKey(id);
+            String note=share?"Можно добавить к воспроизведению":usable?"Отдельный аудиовыход":
+                group.switchOnly(id,connected)?"Только переключение":"Подключено • проверить совместимость";
+            add(option,text(note,13,usable?MINT:GREY,false),4);
             option.setOnClickListener(v->{
-                chosen=id;chosenName=name;Relay.status="";picker.dismiss();refresh();
+                chosen=id;chosenName=name;Relay.status="";group.reset();picker.dismiss();refresh();
             });
             add(items,option,7);
         }
@@ -249,7 +268,17 @@ public class MainActivity extends Activity {
 
     private void sync(){
         if(Relay.running){stopService(new Intent(this,Relay.class));return;}
+        if(group.waiting())return;
+        if(group.active()){group.stop();refresh();return;}
+        group.read();
         AudioDeviceInfo main=scan(),dest=ports.get(chosen);
+        if(group.candidate(chosen,connected)!=null){
+            group.start(chosen,connected);refresh();return;
+        }
+        if(dest==null && connected.containsKey(chosen)){
+            if(!routeAccess() && !btDenied){choose();return;}
+            report();return;
+        }
         if(dest==null||main==null){choose();return;}
         first=main.getId();second=dest.getId();
         Relay.status="";
@@ -271,7 +300,9 @@ public class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int code,String[] p,int[] grant){
         super.onRequestPermissionsResult(code,p,grant);
         if(code==12&&requestedList){
-            requestedList=false;btDenied=!allowed();choose();return;
+            requestedList=false;btDenied=!routeAccess();
+            if(routeAccess())group.open(this);
+            choose();return;
         }
         if(code!=10||!requested)return;
         requested=false;
@@ -294,50 +325,65 @@ public class MainActivity extends Activity {
         h.postDelayed(()->busy=false,1500);
     }
     private final Runnable tick=new Runnable(){public void run(){refresh();h.postDelayed(this,500);}};
-    @Override protected void onResume(){super.onResume();legacyKey="";if(allowed()){btDenied=false;connectProfiles();}tick.run();}
+    @Override protected void onResume(){
+        super.onResume();legacyKey="";
+        if(routeAccess()){btDenied=false;group.open(this);}
+        if(allowed())connectProfiles();
+        tick.run();
+    }
     @Override protected void onPause(){h.removeCallbacks(tick);super.onPause();}
     private void refresh(){
+        group.read();
         AudioDeviceInfo main=scan(),dest=ports.get(chosen);
-        boolean running=Relay.running;
+        boolean grouped=group.active(),waiting=group.waiting(),running=Relay.running||grouped;
         if(running)busy=false;
         if(checkSelfPermission(AUDIO)==0)denied=false;
         boolean picked=!chosen.isEmpty(),online=connected.containsKey(chosen);
         if(online)chosenName=connected.get(chosen);
-        boolean ready=main!=null && dest!=null;
-        String key=(main==null?"":main.getId()+titleOf(main))+"/"+chosen+"/"+chosenName+"/"+online+"/"+ready;
+        boolean share=group.candidate(chosen,connected)!=null;
+        boolean ready=share||grouped||(main!=null && dest!=null);
+        String key=(main==null?"":main.getId()+titleOf(main))+"/"+chosen+"/"+chosenName+"/"+online+"/"+ready+"/"+share+"/"+grouped;
         if(!key.equals(previous)){
             if(previous!=null && !running && !busy)Relay.status="";
             previous=key;
-            names[0].setText(main==null?"Основное устройство":titleOf(main));
-            types[0].setText(main==null?"Нет активных наушников":"Основное устройство");
+            names[0].setText(grouped?group.mainName():main==null?"Основное устройство":titleOf(main));
+            types[0].setText(main==null&&!grouped?"Нет активных наушников":"Основное устройство");
             names[1].setText(picked&&!chosenName.isEmpty()?chosenName:"Выбрать устройство");
-            types[1].setText(!picked?"Второе устройство • Bluetooth":!online?"Недоступно · выбрать другое":
-                dest==null?"Нет отдельного аудиовыхода":"Второе устройство • Bluetooth");
+            types[1].setText(grouped?"Совместный звук":share?"Доступен совместный звук":
+                !picked?"Второе устройство • Bluetooth":!online?"Недоступно · выбрать другое":
+                dest==null?"Подключено по Bluetooth":"Второе устройство • Bluetooth");
             names[1].setTextColor(picked?WHITE:LILAC);
-            dots[0].setBackground(shape(main!=null?MINT:0xff666978,6));
-            dots[1].setBackground(shape(dest!=null?MINT:online?0xffffc977:0xff666978,6));
+            dots[0].setBackground(shape(main!=null||grouped?MINT:0xff666978,6));
+            dots[1].setBackground(shape(ready?MINT:online?0xffffc977:0xff666978,6));
         }
         renderPicker();
-        choiceRow.setEnabled(!running&&!busy);
+        choiceRow.setEnabled(!running&&!busy&&!waiting);
         String hint=Relay.status;
-        if(!running){
+        if(waiting)hint="Ждём подтверждения Android…";
+        else if(!group.error().isEmpty()&&!Relay.running)hint=group.error();
+        else if(grouped)hint="Android подтвердил оба аудиовыхода.";
+        else if(share&&!running)hint="Можно добавить устройство без переключения звука.";
+        else if(!running){
             if(main==null)hint="Включите звук на основном устройстве.";
             else if(!picked)hint="Выберите, куда ещё передавать звук.";
             else if(!online)hint="Второе устройство недоступно. Выберите другое.";
-            else if(dest==null)hint="Bluetooth подключён, но Android не даёт второй аудиовыход.";
+            else if(dest==null)hint=group.switchOnly(chosen,connected)?
+                "Android разрешает только переключить звук на это устройство.":
+                "Android не предложил добавить этот выход. Откройте отчёт.";
             else if(denied)hint="Разрешите доступ к аудио, чтобы передавать звук.";
             else if(hint.isEmpty())hint="Оба устройства готовы к подключению.";
         }
         if(!hint.contentEquals(message.getText()))message.setText(hint);
         if(message.getCurrentTextColor()!=(running?MINT:GREY))message.setTextColor(running?MINT:GREY);
-        art.update((main!=null?1:0)+(ready?1:0),running);
-        String label=running?"Остановить":busy?"Подключаем…":ready?"Синхронизировать звук":"Выбрать второе устройство";
+        art.update(grouped?2:(main!=null?1:0)+(ready?1:0),running);
+        String label=waiting?"Проверяем…":running?"Остановить":busy?"Подключаем…":ready?"Синхронизировать звук":
+            online&&(!btDenied&&!routeAccess())?"Разрешить доступ":online?"Показать отчёт":"Выбрать второе устройство";
         if(!action.getText().toString().equals(label)){
             action.setText(label);
             action.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x33ffffff),
                 shape(running?0xff434558:PURPLE,18),null));
         }
-        action.setEnabled(!busy);
+        action.setEnabled(!busy&&!waiting);
     }
 
     private class PairArt extends View {
