@@ -72,6 +72,15 @@ public class RoutesTest {
         check(!Routes.grouped(Set.of("a1"),"a1","b1"),"No confirmation");
         check(!Routes.grouped(Set.of("a1","c1"),"a1","b1"),"Wrong group");
         check(!Routes.grouped(Set.of("a1"),"a1","a1"),"Repeated route");
+        check(Routes.secondary(TYPE_WIRED_HEADPHONES),"Jack secondary");
+        check(Routes.secondary(TYPE_USB_HEADSET),"USB secondary");
+        check(Routes.secondary(TYPE_BLUETOOTH_A2DP),"A2DP secondary");
+        check(!Routes.secondary(TYPE_BUILTIN_SPEAKER),"No speaker leak");
+        check(!Routes.secondary(TYPE_BLUETOOTH_SCO),"No SCO");
+        check(Routes.playingPair("a","b",Set.of("a","b")),"Both A2DP streams");
+        check(!Routes.playingPair("a","b",Set.of("b")),"Switched");
+        check(!Routes.playingPair("a","b",Set.of("a","c")),"Wrong pair");
+        check(!Routes.playingPair("a","a",Set.of("a")),"Same sink");
         System.out.println("PASS: "+checks+" checks, "+names.size()+" recognized output types");
     }
 }
