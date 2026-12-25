@@ -3,6 +3,7 @@ build/
 *.jks
 *.idsig
 *.apk
+!BestieSound.apk
 *.zip
 *.keystore
 .env*
