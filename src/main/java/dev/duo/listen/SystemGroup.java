@@ -128,8 +128,11 @@ final class SystemGroup {
         void collect(SystemGroup group,List<MediaRoute2Info> routes,Set<String> ids){
             for(MediaRoute2Info r:routes){
                 if(!r.isSystemRoute())continue;
+                // getType() is public only from API 34. Older routers still provide
+                // route IDs, names and the controller's explicit selectable list.
+                int type=Build.VERSION.SDK_INT>=34?r.getType():-1;
                 if(ids==group.selected){
-                    if(r.getType()==MediaRoute2Info.TYPE_GROUP){
+                    if(type==MediaRoute2Info.TYPE_GROUP){
                         group.hasGroup=true;
                         group.kinds.put(r.getId()," (группа)");
                     }
@@ -137,14 +140,14 @@ final class SystemGroup {
                         r.getVolume()+"/"+r.getVolumeMax():"фиксированная";
                     group.volumes.put(r.getId(),r.getName()+" · "+level);
                 }
-                if(ids!=group.selected && ids!=group.remove &&
-                    r.getType()!=MediaRoute2Info.TYPE_BLE_HEADSET &&
-                    r.getType()!=MediaRoute2Info.TYPE_BLUETOOTH_A2DP &&
-                    r.getType()!=MediaRoute2Info.TYPE_HEARING_AID)continue;
+                if(type!=-1 && ids!=group.selected && ids!=group.remove &&
+                    type!=MediaRoute2Info.TYPE_BLE_HEADSET &&
+                    type!=MediaRoute2Info.TYPE_BLUETOOTH_A2DP &&
+                    type!=MediaRoute2Info.TYPE_HEARING_AID)continue;
                 ids.add(r.getId());
                 group.names.put(r.getId(),r.getName().toString());
-                if(r.getType()==MediaRoute2Info.TYPE_BLE_HEADSET)group.kinds.put(r.getId()," (LE Audio)");
-                if(r.getType()==MediaRoute2Info.TYPE_BLUETOOTH_A2DP)group.kinds.put(r.getId()," (A2DP)");
+                if(type==MediaRoute2Info.TYPE_BLE_HEADSET)group.kinds.put(r.getId()," (LE Audio)");
+                if(type==MediaRoute2Info.TYPE_BLUETOOTH_A2DP)group.kinds.put(r.getId()," (A2DP)");
             }
         }
         void change(String id,boolean adding){

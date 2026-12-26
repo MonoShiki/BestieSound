@@ -76,7 +76,7 @@ public class MainActivity extends Activity {
         if(routeAccess())group.open(this);
         Bundle now=capture();
         boolean after=baseline!=null;
-        String header=("unknown".equalsIgnoreCase(Build.MANUFACTURER)?"":Build.MANUFACTURER+" ")+Build.MODEL+" · API "+Build.VERSION.SDK_INT+" · BestieSound 0.9";
+        String header=("unknown".equalsIgnoreCase(Build.MANUFACTURER)?"":Build.MANUFACTURER+" ")+Build.MODEL+" · API "+Build.VERSION.SDK_INT+" · BestieSound 0.9.1";
         String summary=now.getString("verdict");
         if(after)summary+="\n\nПотоки A2DP    "+Routes.delta(baseline.getInt("streams"),now.getInt("streams"))+
             "\nВнешние выходы    "+Routes.delta(baseline.getInt("ports"),now.getInt("ports"))+
