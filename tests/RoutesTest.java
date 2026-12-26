@@ -86,6 +86,16 @@ public class RoutesTest {
         check(!Routes.pairAvailable(left,right,Set.of(left,"05:00:00:00:00:00")),"Wrong address");
         check(!Routes.pairAvailable(left,right,Set.of(left,right,"other")),"Third device");
         check(!Routes.pairAvailable(left,left,Set.of(left,right)),"Same device");
+        check(Routes.delta(-1,2).equals("— → 2"),"Unknown before");
+        check(Routes.delta(1,0).equals("1 → 0"),"Stopped playback");
+        check(Routes.observation(2,1,false,false,true).contains("двух или более"),"Two streams on one port");
+        check(Routes.observation(1,2,false,false,false).contains("не подтверждены"),"Group alone");
+        check(Routes.observation(-1,1,true,false,false).contains("не подтверждены"),"Virtual group");
+        check(Routes.observation(1,1,false,true,true).contains("запросить"),"Selectable preferred");
+        check(Routes.observation(1,1,false,false,true).contains("переключение"),"Transfer only");
+        check(Routes.observation(-1,-1,false,false,false).contains("Нет данных"),"Unavailable");
+        check(Routes.observation(0,1,false,false,false).contains("Запустите"),"Idle");
+        check(Routes.redact("A ab:CD:ef:12:34:56 F0-00-00-00-00-01").equals("A [адрес скрыт] [адрес скрыт]"),"Redact addresses");
         System.out.println("PASS: "+checks+" checks, "+names.size()+" recognized output types");
     }
 }
