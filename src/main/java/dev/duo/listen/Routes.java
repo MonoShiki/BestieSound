@@ -64,6 +64,11 @@ final class Routes {
         return connected.size()==2 && playingPair(main,chosen,connected);
     }
 
+    static boolean canAddPeer(String main,String chosen,Set<String> peers,Set<String> playing){
+        return main!=null && chosen!=null && !main.equals(chosen) && peers.contains(main) &&
+            peers.contains(chosen) && playing.size()==1 && playing.contains(main);
+    }
+
     static boolean playingPair(String main,String chosen,Set<String> playing) {
         return main!=null && chosen!=null && !main.equals(chosen) &&
             playing.contains(main) && playing.contains(chosen);

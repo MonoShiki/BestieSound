@@ -9,6 +9,13 @@ public class RoutesTest {
         checks++;
     }
     public static void main(String[] args) {
+        Set<String> peers=Set.of("one","two");
+        check(Routes.canAddPeer("one","two",peers,Set.of("one")),"Active peer plus connected target");
+        check(!Routes.canAddPeer("one","two",peers,Set.of()),"No active headset");
+        check(!Routes.canAddPeer("one","two",peers,peers),"Already playing");
+        check(!Routes.canAddPeer("one","one",peers,Set.of("one")),"Same headset");
+        check(!Routes.canAddPeer("one","two",peers,Set.of("two")),"Unexpected primary");
+        check(!Routes.canAddPeer("one","lost",peers,Set.of("one")),"Disconnected target");
         int[] types={TYPE_BLUETOOTH_A2DP, TYPE_BLE_HEADSET, TYPE_BLE_SPEAKER,
             TYPE_WIRED_HEADSET, TYPE_WIRED_HEADPHONES, TYPE_USB_HEADSET, TYPE_USB_DEVICE,
             TYPE_USB_ACCESSORY, TYPE_LINE_ANALOG, TYPE_LINE_DIGITAL, TYPE_HDMI,
