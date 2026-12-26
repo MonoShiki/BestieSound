@@ -1,4 +1,9 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.duo.listen" android:versionCode="12" android:versionName="0.11">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.duo.listen" android:versionCode="13" android:versionName="0.12">
+ <queries>
+  <package android:name="com.huawei.controlcenter"/>
+  <package android:name="com.android.systemui"/>
+  <package android:name="com.android.settings"/>
+ </queries>
  <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>
  <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
  <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>

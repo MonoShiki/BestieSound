@@ -4,6 +4,23 @@ import static android.media.AudioDeviceInfo.*;
 import java.util.*;
 
 final class Routes {
+    // Heuristics for user-facing OS panels, not a Huawei API or a pairing command.
+    static int panelRank(String simple,String label){
+        if(simple==null || label==null)return 0;
+        switch(simple){
+            case "SuperDeviceActivity": case "SuperDeviceMainActivity":
+            case "SuperDevicePanelActivity": case "DevicePlusActivity":
+            case "DevicePlusMainActivity": return 1;
+            case "AudioSharingActivity": case "AudioShareActivity":
+            case "AudioProjectionActivity": return 2;
+            case "MainActivity": case "PanelActivity": case "ControlCenterActivity":
+                switch(label.trim().toLowerCase(Locale.ROOT)){
+                    case "суперустройство": case "super device": case "device+": case "超级终端":return 3;
+                    case "трансляция аудио": case "audio sharing": case "音频共享":return 4;
+                }
+        }
+        return 0;
+    }
     // The public router does not expose a Bluetooth address. Reject ambiguous names.
     static String uniqueId(Map<String,String> names,String name) {
         if(name==null || name.trim().isEmpty())return null;
