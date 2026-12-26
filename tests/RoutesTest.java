@@ -96,6 +96,17 @@ public class RoutesTest {
         check(Routes.observation(-1,-1,false,false,false).contains("Нет данных"),"Unavailable");
         check(Routes.observation(0,1,false,false,false).contains("Запустите"),"Idle");
         check(Routes.redact("A ab:CD:ef:12:34:56 F0-00-00-00-00-01").equals("A [адрес скрыт] [адрес скрыт]"),"Redact addresses");
+        check(Routes.playingMain(Set.of(),right).isEmpty(),"Idle profiles are not active");
+        check(Routes.playingMain(Set.of(left),right).equals(left),"Profile without port");
+        check(Routes.playingMain(Set.of(right),right).equals(right),"Chosen device now primary");
+        check(Routes.playingMain(Set.of(left,right),right).equals(left),"Both playing");
+        check(Routes.playingMain(Set.of(left,right),"").isEmpty(),"No guessed order");
+        check(Routes.playingMain(Set.of(left,right,"other"),right).isEmpty(),"Three streams");
+        short[] signal=Routes.testSignal();
+        int peak=0;
+        for(short value:signal)peak=Math.max(peak,Math.abs((int)value));
+        check(signal.length==120000 && peak>1000 && peak<=1200,"Quiet test signal");
+        check(signal[0]==0 && signal[59999]==0 && signal[119999]==0,"Silent pulse boundaries");
         System.out.println("PASS: "+checks+" checks, "+names.size()+" recognized output types");
     }
 }
