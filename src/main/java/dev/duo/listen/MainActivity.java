@@ -31,7 +31,112 @@ public class MainActivity extends Activity {
     private AudioTrack testTrack;
     private Bundle baseline;
     private String testedPeer="",testHint="";
+    private Button huawei;
+    private android.media.session.MediaSession session;
+    private AudioFocusRequest focus;
+    private long started;
+    private String lastRoute;
+    private boolean triedAdd;
+    private final StringBuilder history=new StringBuilder();
+    private final Runnable monitor=this::sampleSharing;
+
+    private void sharingPrompt(){
+        if(testTrack!=null || busy || owner!=null || Relay.running || group.waiting() || group.active())return;
+        if(!routeAccess()){requestPermissions(new String[]{CONNECT,SCAN},14);return;}
+        connectProfiles();
+        scan();
+        Dialog d=new Dialog(this);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout p=box(false);p.setPadding(dp(20),dp(20),dp(20),dp(20));scroll.addView(p);
+        add(p,text("Huawei Audio Sharing",21,WHITE,true),0);
+        add(p,text("1. Подключите FreeBuds Pro. Для второй пары выберите FreeClip 2 или другие наушники.",15,GREY,false),12);
+        add(p,text("2. Запустите сигнал и потяните вниз от правого верхнего угла. В карточке медиа выберите обе пары или откройте «Суперустройство».",15,WHITE,false),12);
+        add(p,text("Если подключена только первая пара, ищите «Доступ к аудио» под её именем. Поднесите открытый кейс FreeClip 2.",14,GREY,false),10);
+        add(p,text("BestieSound запросит добавление выбранной пары, если система разрешит. Сигнал до 45 секунд, возможен звук из динамика.",14,LILAC,false),14);
+        reportAction(p,"Запустить сигнал",true,()->{d.dismiss();startSharing();});
+        reportAction(p,"Выбрать вторую пару",false,()->{d.dismiss();choose();});
+        reportAction(p,"Закрыть",false,d::dismiss);
+        d.setContentView(scroll);d.getWindow().setBackgroundDrawable(shape(PANEL,22));
+        d.show();d.getWindow().setLayout(Math.min(dp(490),getResources().getDisplayMetrics().widthPixels-dp(28)),-2);
+    }
+    private void startSharing(){
+        if(testTrack!=null || busy || owner!=null || Relay.running || group.waiting() || group.active())return;
+        AudioManager audio=getSystemService(AudioManager.class);
+        try{
+            focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(MEDIA).setOnAudioFocusChangeListener(change->{
+                    if(change<0 && session!=null)stopSharing(true);
+                },h).build();
+            if(audio.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+                throw new IllegalStateException();
+            session=new android.media.session.MediaSession(this,"BestieSound");
+            session.setCallback(new android.media.session.MediaSession.Callback(){
+                @Override public void onPause(){stopSharing(true);}
+                @Override public void onStop(){stopSharing(true);}
+            },h);
+            session.setPlaybackToLocal(MEDIA);
+            session.setMetadata(new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE,"Huawei Audio Sharing")
+                .putString(MediaMetadata.METADATA_KEY_ARTIST,"BestieSound").build());
+            history.setLength(0);lastRoute="";triedAdd=false;
+            started=SystemClock.elapsedRealtime();
+            startTest();
+            if(testTrack==null){endTest();return;}
+            session.setPlaybackState(new android.media.session.PlaybackState.Builder()
+                .setActions(android.media.session.PlaybackState.ACTION_PAUSE|android.media.session.PlaybackState.ACTION_STOP)
+                .setState(android.media.session.PlaybackState.STATE_PLAYING,0,1f).build());
+            session.setActive(true);
+            h.postDelayed(monitor,500);
+        }catch(RuntimeException e){
+            endTest();Toast.makeText(this,"Не удалось запустить медиасеанс. Остановите другой плеер и повторите.",Toast.LENGTH_LONG).show();
+        }
+    }
+    private void sampleSharing(){
+        if(session==null || testTrack==null)return;
+        try{
+            refresh();
+            long elapsed=SystemClock.elapsedRealtime()-started;
+            AudioDeviceInfo d=testTrack.getRoutedDevice();
+            List<String> active=new ArrayList<>();
+            for(String key:playing)active.add(peerNames.get(key));
+            Collections.sort(active);
+            String route=(d==null?"выход неизвестен":titleOf(d))+" · A2DP "+
+                (profileRead?playing.size()+"/"+a2dp.size():"—")+
+                (active.isEmpty()?"":" · "+android.text.TextUtils.join(", ",active));
+            if(!route.equals(lastRoute)){
+                history.append("\n").append(elapsed/1000).append(" с · ").append(route);
+                lastRoute=route;
+            }
+            if(!triedAdd && d!=null && d.getType()==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP &&
+                    Routes.canAddPeer(primaryAddress,chosen,a2dp,playing) &&
+                    group.candidate(chosen,connected)!=null && !group.active() && !group.waiting()){
+                triedAdd=true;
+                group.start(chosen,connected);
+                history.append("\nЗапрошено добавление второй пары");
+            }
+            if(elapsed>=45000){stopSharing(true);return;}
+            h.postDelayed(monitor,500);
+        }catch(RuntimeException e){
+            endTest();Toast.makeText(this,"Проверка прервана. Проверьте подключение.",Toast.LENGTH_SHORT).show();
+        }
+    }
+    private void stopSharing(boolean report){
+        if(session==null)return;
+        if(report && !isFinishing() && !isDestroyed() && testTrack!=null)finishTest();
+        else endTest();
+    }
+    @Override protected void onStop(){
+        stopSharing(false);
+        super.onStop();
+    }
     private void endTest(){
+        h.removeCallbacks(monitor);
+        if(session!=null){session.release();session=null;}
+        if(focus!=null){
+            try{getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);}catch(RuntimeException ignored){}
+            focus=null;
+        }
         h.removeCallbacks(measureTest);
         AudioTrack track=testTrack;
         testTrack=null;
@@ -52,8 +157,9 @@ public class MainActivity extends Activity {
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
                 .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(pcm.length*2).build();
             if(testTrack.write(pcm,0,pcm.length)!=pcm.length)throw new IllegalStateException();
+            if(session!=null && testTrack.setLoopPoints(0,pcm.length,18)!=AudioTrack.SUCCESS)throw new IllegalStateException();
             testTrack.play();
-            h.postDelayed(measureTest,2350);
+            if(session==null)h.postDelayed(measureTest,2350);
         }catch(RuntimeException e){
             endTest();
             testHint="Не удалось воспроизвести сигнал. Проверьте вывод медиа.";
@@ -90,6 +196,12 @@ public class MainActivity extends Activity {
             sample.putString("details",Routes.redact("Тестовый сигнал · "+path+"\n"+sample.getString("details")));
             String verdict=sample.getInt("streams")>=2?"Bluetooth сообщает о двух или более потоках A2DP.":
                 sample.getInt("streams")==1?"Виден один поток A2DP.":"Два потока A2DP не подтверждены.";
+            if(session!=null){
+                sample.putString("details",Routes.redact("Huawei Audio Sharing · изменения выхода"+history+
+                    "\n"+(triedAdd?"Запрос добавления · "+(group.active()?"группа подтверждена":group.waiting()?"ожидание":group.error()):"Автоматического добавления не было")+"\n"+sample.getString("details")));
+                if(route!=null && route.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+                    testHint="Итоговый выход — динамик планшета.";
+            }
             sample.putString("verdict",Routes.redact(testHint+"\n"+verdict));
         }catch(RuntimeException e){
             sample=null;testHint="Не удалось проверить выход сигнала.";
@@ -146,7 +258,7 @@ public class MainActivity extends Activity {
     }
     private void showReport(Bundle now,boolean measured){
         boolean after=baseline!=null;
-        String header=("unknown".equalsIgnoreCase(Build.MANUFACTURER)?"":Build.MANUFACTURER+" ")+Build.MODEL+" · API "+Build.VERSION.SDK_INT+" · BestieSound 0.10";
+        String header=("unknown".equalsIgnoreCase(Build.MANUFACTURER)?"":Build.MANUFACTURER+" ")+Build.MODEL+" · API "+Build.VERSION.SDK_INT+" · BestieSound 0.11";
         String summary=now.getString("verdict");
         if(after)summary+="\n\nПотоки A2DP    "+Routes.delta(baseline.getInt("streams"),now.getInt("streams"))+
             "\nВнешние выходы    "+Routes.delta(baseline.getInt("ports"),now.getInt("ports"))+
@@ -173,6 +285,8 @@ public class MainActivity extends Activity {
         }
         if(!measured && !busy && owner==null && !Relay.running && !group.active() && !group.waiting())
             reportAction(panel,"Проверить звуком · возможен динамик",false,()->{dialog.dismiss();startTest();});
+        if(!measured && !busy && owner==null && !Relay.running && !group.active() && !group.waiting())
+            reportAction(panel,"Huawei Audio Sharing",false,()->{dialog.dismiss();sharingPrompt();});
         reportAction(panel,"Скопировать отчёт",false,()->{
             getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("BestieSound",copy));
             if(Build.VERSION.SDK_INT<33)Toast.makeText(this,"Отчёт скопирован",Toast.LENGTH_SHORT).show();
@@ -273,6 +387,12 @@ public class MainActivity extends Activity {
         action=new Button(this);action.setAllCaps(false);action.setTextSize(16);action.setTextColor(WHITE);
         action.setTypeface(Typeface.DEFAULT_BOLD);action.setMinHeight(dp(56));action.setElevation(0);
         action.setOnClickListener(v->sync());add(p,action,24);
+        huawei=new Button(this);huawei.setAllCaps(false);huawei.setTextColor(LILAC);
+        huawei.setText("Huawei Audio Sharing");huawei.setBackground(shape(PANEL,16));
+        huawei.setMinHeight(dp(50));huawei.setOnClickListener(v->sharingPrompt());
+        add(p,huawei,10);
+        if(!"huawei".equalsIgnoreCase(Build.MANUFACTURER) && !"huawei".equalsIgnoreCase(Build.BRAND))
+            huawei.setVisibility(View.GONE);
         extraControls(p);
         setContentView(scroll);
     }
@@ -514,6 +634,7 @@ public class MainActivity extends Activity {
             && group.candidate(chosen,connected)==null;
     }
     private void sync(){
+        if(session!=null){stopSharing(true);return;}
         if(testTrack!=null)return;
         if(owner!=null){if(!stopping)engineCommand(true);return;}
         if(Relay.running){stopService(new Intent(this,Relay.class));return;}
@@ -551,6 +672,12 @@ public class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] p,int[] grant){
         super.onRequestPermissionsResult(code,p,grant);
+        if(code==14){
+            btDenied=!routeAccess();
+            if(btDenied)Toast.makeText(this,"Нужен доступ к устройствам поблизости.",Toast.LENGTH_LONG).show();
+            else{group.open(this);connectProfiles();sharingPrompt();}
+            return;
+        }
         if(code==13){
             btDenied=!routeAccess();
             if(!btDenied){group.open(this);connectProfiles();}
@@ -590,7 +717,8 @@ public class MainActivity extends Activity {
         tick.run();
     }
     @Override protected void onPause(){
-        endTest();testHint="";testedPeer="";
+        if(session==null)endTest();
+        testHint="";testedPeer="";
         h.removeCallbacks(tick);super.onPause();
     }
     private void refresh(){
@@ -609,6 +737,7 @@ public class MainActivity extends Activity {
         boolean known=main!=null||grouped||!primaryAddress.isEmpty();
         boolean historical=main==null && !primaryAddress.isEmpty() && playing.isEmpty();
         compare.setEnabled(!testing);
+        huawei.setEnabled(!testing && !busy && !running && owner==null && !waiting);
         String key=primaryAddress+"/"+historical+"/"+(main==null?"":main.getId()+titleOf(main))+"/"+chosen+"/"+chosenName+"/"+online+"/"+dual+"/"+ready+"/"+share+"/"+grouped;
         if(!key.equals(previous)){
             if(previous!=null && !running && !busy)Relay.status="";
@@ -627,7 +756,8 @@ public class MainActivity extends Activity {
         choiceRow.setEnabled(!testing&&owner==null&&!running&&!busy&&!waiting);
         String hint=Relay.status;
         boolean attempt=Build.VERSION.SDK_INT>=34 && group.available() && !ready && online && routeAccess();
-        if(testing)hint="Проверяем, куда идёт сигнал…";
+        if(session!=null)hint="Откройте панель управления справа сверху и выберите обе пары.\n"+lastRoute;
+        else if(testing)hint="Проверяем, куда идёт сигнал…";
         else if(owner!=null && !dual)hint=stopping?"Останавливаем…":accepted?"Модуль принял запрос. Ждём два потока A2DP.":"Проверяем поддержку прошивки…";
         else if(dual)hint="Оба устройства воспроизводят звук по Bluetooth.";
         else if(waiting)hint="Ждём подтверждения Android…";
@@ -655,12 +785,13 @@ public class MainActivity extends Activity {
         art.update(grouped?2:(main!=null?1:0)+(ready?1:0),running||dual);
         String label=testing?"Проверяем…":probe?"Проверить звук":owner!=null?(stopping?"Останавливаем…":"Остановить"):attempt?"Выбрать аудиовыходы":dual?"Показать отчёт":waiting?"Проверяем…":running?"Остановить":busy?"Подключаем…":ready?"Синхронизировать звук":
             online&&(!btDenied&&!routeAccess())?"Разрешить доступ":online?"Показать отчёт":"Выбрать второе устройство";
+        if(session!=null)label="Завершить и показать отчёт";
         if(!action.getText().toString().equals(label)){
             action.setText(label);
             action.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x33ffffff),
                 shape(running?0xff434558:PURPLE,18),null));
         }
-        action.setEnabled(!testing&&!busy&&!waiting&&!stopping);
+        action.setEnabled(session!=null || (!testing&&!busy&&!waiting&&!stopping));
     }
 
     private class PairArt extends View {
