@@ -69,6 +69,23 @@ final class Routes {
             playing.contains(main) && playing.contains(chosen);
     }
 
+    static String delta(int before,int after) {
+        return (before<0?"—":String.valueOf(before))+" → "+(after<0?"—":String.valueOf(after));
+    }
+
+    static String observation(int streams,int selected,boolean group,boolean addable,boolean transfer) {
+        if(streams>=2)return "Bluetooth сообщает о двух или более потоках A2DP.";
+        if(group || selected>1)return "Система показывает группу или несколько маршрутов. Два потока A2DP не подтверждены.";
+        if(addable)return "Второе устройство можно запросить на главном экране.";
+        if(transfer)return "Для выбранной пары доступно только переключение.";
+        if(streams<0)return "Нет данных A2DP. Проверьте Bluetooth и доступ к устройствам.";
+        return streams==1?"Виден один поток A2DP.":"Запустите воспроизведение и повторите замер.";
+    }
+
+    static String redact(String text) {
+        return text.replaceAll("(?i)(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}","[адрес скрыт]");
+    }
+
     static boolean bluetooth(int type) {
         return type==TYPE_BLUETOOTH_A2DP || type==TYPE_BLE_HEADSET ||
             type==TYPE_BLE_SPEAKER || type==TYPE_HEARING_AID;
