@@ -17,7 +17,7 @@ try {
     if($rootBuild){
         $apk='BestieSound-Root.apk'
         $manifest="$out\AndroidManifest.xml"
-        $xml=(Get-Content AndroidManifest.xml -Raw).Replace('package="dev.duo.listen"', 'package="dev.duo.listen.root"').Replace('android:label="BestieSound"', 'android:label="BestieSound Root"').Replace('android:name=".MainActivity"', 'android:name="dev.duo.listen.RootActivity"').Replace('android:name=".Relay"', 'android:name="dev.duo.listen.Relay"').Replace('<application ', '<queries><package android:name="org.lineageos.dualaudio"/></queries><application ')
+        $xml=(Get-Content AndroidManifest.xml -Raw).Replace('package="dev.duo.listen"', 'package="dev.duo.listen.root"').Replace('android:label="BestieSound"', 'android:label="BestieSound Legacy"').Replace('android:name=".MainActivity"', 'android:name="dev.duo.listen.RootActivity"').Replace('android:name=".Relay"', 'android:name="dev.duo.listen.Relay"')
         [IO.File]::WriteAllText((Join-Path $PWD $manifest),$xml)
     }
     $sources=@('-encoding','UTF-8','--release','11','-classpath',$Jar,'-d',"$out\classes","$src\MainActivity.java","$src\Relay.java","$src\Routes.java","$src\SystemGroup.java")
