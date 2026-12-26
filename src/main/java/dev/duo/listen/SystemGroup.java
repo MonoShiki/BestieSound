@@ -12,6 +12,17 @@ final class SystemGroup {
     private final Set<String> selected=new LinkedHashSet<>(), add=new LinkedHashSet<>(),
         transfer=new LinkedHashSet<>(), remove=new LinkedHashSet<>();
     private Bridge bridge;
+    private final Map<String,String> volumes=new LinkedHashMap<>();
+    private boolean hasGroup;
+    boolean available(){return bridge!=null && problem.isEmpty();}
+    int count(){return available()?selected.size():-1;}
+    boolean groupedRoute(){return available() && hasGroup;}
+    String levels(){return volumes.isEmpty()?"нет данных":android.text.TextUtils.join(", ",volumes.values());}
+    boolean showOutputs(){
+        if(!available() || Build.VERSION.SDK_INT<34)return false;
+        try{return bridge.router.showSystemOutputSwitcher();}
+        catch(RuntimeException e){return false;}
+    }
     private String original,target;
     private String error="",problem="";
     private boolean stopping;
@@ -29,7 +40,7 @@ final class SystemGroup {
     }
     void read(){
         if(bridge==null)return;
-        names.clear();kinds.clear();selected.clear();add.clear();transfer.clear();remove.clear();
+        volumes.clear();hasGroup=false;names.clear();kinds.clear();selected.clear();add.clear();transfer.clear();remove.clear();
         try{
             bridge.read(this);problem="";
         }catch(RuntimeException e){problem="Не удалось прочитать маршруты";add.clear();return;}
@@ -90,7 +101,8 @@ final class SystemGroup {
         return list.isEmpty()?"нет":android.text.TextUtils.join(", ",list);
     }
     String report(){
-        return (problem.isEmpty()?"":problem+"\n")+"Активны: "+describe(selected)+
+        if(!available())return problem.isEmpty()?"MediaRouter2 недоступен":problem;
+        return "Активны: "+describe(selected)+
             "\nМожно добавить: "+describe(add)+"\nМожно переключить: "+(Build.VERSION.SDK_INT>=35?describe(transfer):"нет данных")+
             "\nМожно отключить: "+describe(remove)+(error.isEmpty()?"":"\n"+error);
     }
@@ -116,6 +128,15 @@ final class SystemGroup {
         void collect(SystemGroup group,List<MediaRoute2Info> routes,Set<String> ids){
             for(MediaRoute2Info r:routes){
                 if(!r.isSystemRoute())continue;
+                if(ids==group.selected){
+                    if(r.getType()==MediaRoute2Info.TYPE_GROUP){
+                        group.hasGroup=true;
+                        group.kinds.put(r.getId()," (группа)");
+                    }
+                    String level=r.getVolumeHandling()==MediaRoute2Info.PLAYBACK_VOLUME_VARIABLE?
+                        r.getVolume()+"/"+r.getVolumeMax():"фиксированная";
+                    group.volumes.put(r.getId(),r.getName()+" · "+level);
+                }
                 if(ids!=group.selected && ids!=group.remove &&
                     r.getType()!=MediaRoute2Info.TYPE_BLE_HEADSET &&
                     r.getType()!=MediaRoute2Info.TYPE_BLUETOOTH_A2DP &&
