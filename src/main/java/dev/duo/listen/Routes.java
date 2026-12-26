@@ -69,6 +69,25 @@ final class Routes {
             playing.contains(main) && playing.contains(chosen);
     }
 
+    // A connected profile alone does not identify the active headset.
+    static String playingMain(Set<String> streams,String second) {
+        if(streams.size()==1)return streams.iterator().next();
+        if(streams.size()==2 && streams.contains(second))
+            for(String key:streams)if(!key.equals(second))return key;
+        return "";
+    }
+
+    static short[] testSignal() {
+        // Two soft pulses with smooth edges, 2.5 seconds of mono PCM at 48 kHz.
+        short[] pcm=new short[120000];
+        for(int i=0;i<pcm.length;i++){
+            int t=i%60000;
+            double ramp=Math.max(0,Math.min(1,Math.min(t,52800-t)/2400.0));
+            pcm[i]=(short)(1200*ramp*Math.sin(2*Math.PI*440*i/48000));
+        }
+        return pcm;
+    }
+
     static String delta(int before,int after) {
         return (before<0?"—":String.valueOf(before))+" → "+(after<0?"—":String.valueOf(after));
     }
