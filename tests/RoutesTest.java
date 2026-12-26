@@ -9,6 +9,13 @@ public class RoutesTest {
         checks++;
     }
     public static void main(String[] args) {
+        check(Routes.panelRank("SuperDeviceActivity","")==1,"Super Device");
+        check(Routes.panelRank("AudioSharingActivity","")==2,"Audio Sharing");
+        check(Routes.panelRank("MainActivity","Суперустройство")==3,"Russian label");
+        check(Routes.panelRank("PanelActivity","超级终端")==3,"Chinese label");
+        check(Routes.panelRank("MainActivity","Settings")==0,"Unrelated main screen");
+        check(Routes.panelRank("UnpairActivity","Super Device")==0,"Reject unrelated action");
+        check(Routes.panelRank("SuperDeviceResetActivity","")==0,"No partial class match");
         Set<String> peers=Set.of("one","two");
         check(Routes.canAddPeer("one","two",peers,Set.of("one")),"Active peer plus connected target");
         check(!Routes.canAddPeer("one","two",peers,Set.of()),"No active headset");
