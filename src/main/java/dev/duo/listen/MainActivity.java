@@ -28,7 +28,75 @@ public class MainActivity extends Activity {
     private final SystemGroup group=new SystemGroup();
     private static final String SCAN=android.Manifest.permission.BLUETOOTH_SCAN;
     private boolean routeAccess(){return Build.VERSION.SDK_INT<31 || (allowed() && checkSelfPermission(SCAN)==0);}
+    private AudioTrack testTrack;
     private Bundle baseline;
+    private String testedPeer="",testHint="";
+    private void endTest(){
+        h.removeCallbacks(measureTest);
+        AudioTrack track=testTrack;
+        testTrack=null;
+        if(track!=null)track.release();
+    }
+    private void startTest(){
+        if(testTrack!=null || group.active() || busy || owner!=null || Relay.running || group.waiting())return;
+        AudioManager audio=getSystemService(AudioManager.class);
+        if(audio.getStreamVolume(AudioManager.STREAM_MUSIC)==0 || audio.isStreamMute(AudioManager.STREAM_MUSIC)){
+            Toast.makeText(this,"Громкость медиа выключена. Прибавьте звук и повторите.",Toast.LENGTH_LONG).show();
+            return;
+        }
+        testHint="";testedPeer="";
+        try{
+            short[] pcm=Routes.testSignal();
+            testTrack=new AudioTrack.Builder().setAudioAttributes(MEDIA)
+                .setAudioFormat(new AudioFormat.Builder().setSampleRate(48000)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(pcm.length*2).build();
+            if(testTrack.write(pcm,0,pcm.length)!=pcm.length)throw new IllegalStateException();
+            testTrack.play();
+            h.postDelayed(measureTest,2350);
+        }catch(RuntimeException e){
+            endTest();
+            testHint="Не удалось воспроизвести сигнал. Проверьте вывод медиа.";
+        }
+        refresh();
+    }
+    private final Runnable measureTest=this::finishTest;
+    private void finishTest(){
+        if(testTrack==null)return;
+        Bundle sample=null;
+        try{
+            AudioDeviceInfo route=testTrack.getRoutedDevice();
+            boolean played=testTrack.getPlaybackHeadPosition()>0;
+            sample=capture();
+            String path=route==null?"выход не определён":titleOf(route)+" ("+route.getType()+")";
+            if(played && route!=null && route.getType()==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP){
+                String key=Routes.key(route.getAddress(),route.getId());
+                if(a2dp.contains(key))testedPeer=key;
+                else{
+                    String match=Routes.uniqueId(peerNames,titleOf(route));
+                    if(match!=null)testedPeer=match;
+                }
+            }
+            if(played && testedPeer.isEmpty() && (route==null || route.getType()==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP))
+                testedPeer=Routes.playingMain(playing,chosen);
+            if(!testedPeer.isEmpty() && testedPeer.equals(chosen) && playing.size()<=1){
+                chosen="";chosenName="";group.reset();
+            }
+            if(!played)testHint="Android не подтвердил воспроизведение сигнала.";
+            else if(route!=null && route.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+                testHint="Сигнал направлен на динамик. В панели медиа выберите одну пару наушников.";
+            else if(route==null)testHint="Система не показала выход тестового сигнала.";
+            else testHint="Выход сигнала — "+titleOf(route)+".";
+            sample.putString("details",Routes.redact("Тестовый сигнал · "+path+"\n"+sample.getString("details")));
+            String verdict=sample.getInt("streams")>=2?"Bluetooth сообщает о двух или более потоках A2DP.":
+                sample.getInt("streams")==1?"Виден один поток A2DP.":"Два потока A2DP не подтверждены.";
+            sample.putString("verdict",Routes.redact(testHint+"\n"+verdict));
+        }catch(RuntimeException e){
+            sample=null;testHint="Не удалось проверить выход сигнала.";
+        }finally{endTest();}
+        refresh();
+        if(sample!=null)showReport(sample,true);
+    }
     private Button compare;
     private boolean profileRead;
     private String instructions(){
@@ -74,9 +142,11 @@ public class MainActivity extends Activity {
     private void report(){
         if(!routeAccess() && !btDenied){requestPermissions(new String[]{CONNECT,SCAN},13);return;}
         if(routeAccess())group.open(this);
-        Bundle now=capture();
+        showReport(capture(),false);
+    }
+    private void showReport(Bundle now,boolean measured){
         boolean after=baseline!=null;
-        String header=("unknown".equalsIgnoreCase(Build.MANUFACTURER)?"":Build.MANUFACTURER+" ")+Build.MODEL+" · API "+Build.VERSION.SDK_INT+" · BestieSound 0.9.1";
+        String header=("unknown".equalsIgnoreCase(Build.MANUFACTURER)?"":Build.MANUFACTURER+" ")+Build.MODEL+" · API "+Build.VERSION.SDK_INT+" · BestieSound 0.10";
         String summary=now.getString("verdict");
         if(after)summary+="\n\nПотоки A2DP    "+Routes.delta(baseline.getInt("streams"),now.getInt("streams"))+
             "\nВнешние выходы    "+Routes.delta(baseline.getInt("ports"),now.getInt("ports"))+
@@ -90,17 +160,19 @@ public class MainActivity extends Activity {
         LinearLayout panel=box(false);panel.setPadding(dp(20),dp(20),dp(20),dp(20));scroll.addView(panel);
         add(panel,text(after?"До и после":"Проверка звука",22,WHITE,true),0);
         add(panel,text(summary,15,LILAC,true),12);
-        if(!after)add(panel,text("Включите звук на одной паре и сохраните замер. "+instructions()+
+        if(!after&&!measured)add(panel,text("Включите звук на одной паре и сохраните замер. "+instructions()+
             " Затем вернитесь и нажмите «После →».",14,GREY,false),10);
         if(after){
-            reportAction(panel,"Обновить замер",true,()->{dialog.dismiss();report();});
+            reportAction(panel,measured?"Повторить сигнал":"Обновить замер",true,()->{dialog.dismiss();if(measured)startTest();else report();});
             reportAction(panel,"Начать заново",false,()->{setBaseline(null);dialog.dismiss();report();});
         }else{
             reportAction(panel,"Сохранить «До»",true,()->{
-                setBaseline(capture());dialog.dismiss();
+                setBaseline(measured?now:capture());dialog.dismiss();
                 Toast.makeText(this,"Замер сохранён. После включения общего звука нажмите «После →».",Toast.LENGTH_LONG).show();
             });
         }
+        if(!measured && !busy && owner==null && !Relay.running && !group.active() && !group.waiting())
+            reportAction(panel,"Проверить звуком · возможен динамик",false,()->{dialog.dismiss();startTest();});
         reportAction(panel,"Скопировать отчёт",false,()->{
             getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("BestieSound",copy));
             if(Build.VERSION.SDK_INT<33)Toast.makeText(this,"Отчёт скопирован",Toast.LENGTH_SHORT).show();
@@ -187,7 +259,7 @@ public class MainActivity extends Activity {
         compare.setBackground(shape(PANEL,16));compare.setMinHeight(dp(48));compare.setPadding(dp(12),0,dp(12),0);
         compare.setOnClickListener(v->report());top.addView(compare);
         setBaseline(state==null?null:state.getBundle("baseline"));
-        top.setOnLongClickListener(v->{report();return true;});
+        top.setOnLongClickListener(v->{if(testTrack==null)report();return true;});
         add(p,top,0);
         art=new PairArt();p.addView(art,-1,dp(164));
         TextView title=text("Слушаем вдвоём",27,WHITE,true);title.setGravity(Gravity.CENTER);add(p,title,0);
@@ -427,17 +499,29 @@ public class MainActivity extends Activity {
                 connected.putIfAbsent(k,name);
             }
         }catch(RuntimeException ignored){profileRead=false;a2dp.clear();playing.clear();}
+        if(!a2dp.contains(testedPeer))testedPeer="";
+        if(main==null){
+            primaryAddress=Routes.playingMain(playing,chosen);
+            if(primaryAddress.isEmpty() && playing.isEmpty())primaryAddress=testedPeer;
+            mainKey=primaryAddress;
+        }
         if(!mainKey.isEmpty()){connected.remove(mainKey);ports.remove(mainKey);}
         return main;
     }
 
+    private boolean needsTest(AudioDeviceInfo main){
+        return main==null && primaryAddress.isEmpty() && playing.isEmpty() && !a2dp.isEmpty()
+            && group.candidate(chosen,connected)==null;
+    }
     private void sync(){
+        if(testTrack!=null)return;
         if(owner!=null){if(!stopping)engineCommand(true);return;}
         if(Relay.running){stopService(new Intent(this,Relay.class));return;}
         if(group.waiting())return;
         if(group.active()){group.stop();refresh();return;}
         group.read();
         AudioDeviceInfo main=scan(),dest=ports.get(chosen);
+        if(needsTest(main) && routeAccess()){startTest();return;}
         if(Routes.playingPair(primaryAddress,chosen,playing)){report();return;}
         if(group.candidate(chosen,connected)!=null){
             group.start(chosen,connected);refresh();return;
@@ -505,7 +589,10 @@ public class MainActivity extends Activity {
         if(allowed())connectProfiles();
         tick.run();
     }
-    @Override protected void onPause(){h.removeCallbacks(tick);super.onPause();}
+    @Override protected void onPause(){
+        endTest();testHint="";testedPeer="";
+        h.removeCallbacks(tick);super.onPause();
+    }
     private void refresh(){
         group.read();
         AudioDeviceInfo main=scan(),dest=ports.get(chosen);
@@ -517,32 +604,41 @@ public class MainActivity extends Activity {
         boolean share=group.candidate(chosen,connected)!=null;
         boolean dual=Routes.playingPair(primaryAddress,chosen,playing) && !running && !waiting;
         boolean ready=dual||share||grouped||(main!=null && dest!=null);
-        String key=(main==null?"":main.getId()+titleOf(main))+"/"+chosen+"/"+chosenName+"/"+online+"/"+dual+"/"+ready+"/"+share+"/"+grouped;
+        boolean probe=routeAccess()&&needsTest(main)&&!running&&!waiting&&!busy;
+        boolean testing=testTrack!=null;
+        boolean known=main!=null||grouped||!primaryAddress.isEmpty();
+        boolean historical=main==null && !primaryAddress.isEmpty() && playing.isEmpty();
+        compare.setEnabled(!testing);
+        String key=primaryAddress+"/"+historical+"/"+(main==null?"":main.getId()+titleOf(main))+"/"+chosen+"/"+chosenName+"/"+online+"/"+dual+"/"+ready+"/"+share+"/"+grouped;
         if(!key.equals(previous)){
             if(previous!=null && !running && !busy)Relay.status="";
             previous=key;
-            names[0].setText(grouped?group.mainName():main==null?"Основное устройство":titleOf(main));
-            types[0].setText(main==null&&!grouped?"Нет активных наушников":"Основное устройство");
+            names[0].setText(grouped?group.mainName():main==null?peerNames.getOrDefault(primaryAddress,"Основное устройство"):titleOf(main));
+            types[0].setText(historical?"Выход при проверке":known?"Основное устройство":"Выход не определён");
             names[1].setText(picked&&!chosenName.isEmpty()?chosenName:"Выбрать устройство");
             types[1].setText(dual?"Идёт воспроизведение":grouped?"Совместный звук":share?"Доступен совместный звук":
                 !picked?"Второе устройство":!online?"Недоступно · выбрать другое":
                 dest==null?"Подключено по Bluetooth":Routes.label(dest.getType(),false));
             names[1].setTextColor(picked?WHITE:LILAC);
-            dots[0].setBackground(shape(main!=null||grouped?MINT:0xff666978,6));
+            dots[0].setBackground(shape(known&&!historical?MINT:0xff666978,6));
             dots[1].setBackground(shape(ready?MINT:online?0xffffc977:0xff666978,6));
         }
         renderPicker();
-        choiceRow.setEnabled(owner==null&&!running&&!busy&&!waiting);
+        choiceRow.setEnabled(!testing&&owner==null&&!running&&!busy&&!waiting);
         String hint=Relay.status;
         boolean attempt=Build.VERSION.SDK_INT>=34 && group.available() && !ready && online && routeAccess();
-        if(owner!=null && !dual)hint=stopping?"Останавливаем…":accepted?"Модуль принял запрос. Ждём два потока A2DP.":"Проверяем поддержку прошивки…";
+        if(testing)hint="Проверяем, куда идёт сигнал…";
+        else if(owner!=null && !dual)hint=stopping?"Останавливаем…":accepted?"Модуль принял запрос. Ждём два потока A2DP.":"Проверяем поддержку прошивки…";
         else if(dual)hint="Оба устройства воспроизводят звук по Bluetooth.";
         else if(waiting)hint="Ждём подтверждения Android…";
         else if(!group.error().isEmpty()&&!Relay.running)hint=group.error();
         else if(grouped)hint="Android подтвердил оба аудиовыхода.";
         else if(share&&!running)hint="Можно добавить устройство без переключения звука.";
         else if(!running){
-            if(main==null)hint="Включите звук на основном устройстве.";
+            if(!testHint.isEmpty()&&main==null&&playing.isEmpty())hint=testHint;
+            else if(probe)hint="Прозвучат два тихих сигнала. Звук может пойти через динамик.";
+            else if(!known)hint="Подключите наушники и выберите устройство.";
+            else if(chosen.equals(primaryAddress))hint="Эта пара уже основная. Выберите другую.";
             else if(!picked)hint="Выберите, куда ещё передавать звук.";
             else if(!online)hint="Второе устройство недоступно. Выберите другое.";
             else if(dest==null && !engineStatus.isEmpty())hint=engineStatus;
@@ -557,14 +653,14 @@ public class MainActivity extends Activity {
         if(!hint.contentEquals(message.getText()))message.setText(hint);
         if(message.getCurrentTextColor()!=((running||dual)?MINT:GREY))message.setTextColor((running||dual)?MINT:GREY);
         art.update(grouped?2:(main!=null?1:0)+(ready?1:0),running||dual);
-        String label=owner!=null?(stopping?"Останавливаем…":"Остановить"):attempt?"Выбрать аудиовыходы":dual?"Показать отчёт":waiting?"Проверяем…":running?"Остановить":busy?"Подключаем…":ready?"Синхронизировать звук":
+        String label=testing?"Проверяем…":probe?"Проверить звук":owner!=null?(stopping?"Останавливаем…":"Остановить"):attempt?"Выбрать аудиовыходы":dual?"Показать отчёт":waiting?"Проверяем…":running?"Остановить":busy?"Подключаем…":ready?"Синхронизировать звук":
             online&&(!btDenied&&!routeAccess())?"Разрешить доступ":online?"Показать отчёт":"Выбрать второе устройство";
         if(!action.getText().toString().equals(label)){
             action.setText(label);
             action.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x33ffffff),
                 shape(running?0xff434558:PURPLE,18),null));
         }
-        action.setEnabled(!busy&&!waiting&&!stopping);
+        action.setEnabled(!testing&&!busy&&!waiting&&!stopping);
     }
 
     private class PairArt extends View {
