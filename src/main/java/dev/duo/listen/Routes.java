@@ -60,6 +60,10 @@ final class Routes {
         return bluetooth(type) || wiredBluetooth(type,TYPE_BLUETOOTH_A2DP);
     }
 
+    static boolean pairAvailable(String main,String chosen,Set<String> connected) {
+        return connected.size()==2 && playingPair(main,chosen,connected);
+    }
+
     static boolean playingPair(String main,String chosen,Set<String> playing) {
         return main!=null && chosen!=null && !main.equals(chosen) &&
             playing.contains(main) && playing.contains(chosen);

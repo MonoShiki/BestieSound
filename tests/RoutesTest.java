@@ -81,6 +81,11 @@ public class RoutesTest {
         check(!Routes.playingPair("a","b",Set.of("b")),"Switched");
         check(!Routes.playingPair("a","b",Set.of("a","c")),"Wrong pair");
         check(!Routes.playingPair("a","a",Set.of("a")),"Same sink");
+        String left="03:00:00:00:00:00",right="04:00:00:00:00:00";
+        check(Routes.pairAvailable(left,right,Set.of(left,right)),"Same suffix");
+        check(!Routes.pairAvailable(left,right,Set.of(left,"05:00:00:00:00:00")),"Wrong address");
+        check(!Routes.pairAvailable(left,right,Set.of(left,right,"other")),"Third device");
+        check(!Routes.pairAvailable(left,left,Set.of(left,right)),"Same device");
         System.out.println("PASS: "+checks+" checks, "+names.size()+" recognized output types");
     }
 }
