@@ -32,6 +32,75 @@ public class MainActivity extends Activity {
     private Bundle baseline;
     private String testedPeer="",testHint="";
     private Button huawei;
+    private static final boolean HUAWEI="huawei".equalsIgnoreCase(Build.MANUFACTURER)
+        || "huawei".equalsIgnoreCase(Build.BRAND);
+    private String panelReport="";
+    private boolean returningFromPanel;
+    private void openSuperDevice(){
+        if(testTrack!=null || busy || owner!=null || group.waiting() || group.active() || Relay.running)return;
+        if(!routeAccess() && !btDenied){requestPermissions(new String[]{CONNECT,SCAN},15);return;}
+        if(routeAccess())group.open(this);
+        group.read();scan();
+        if(Routes.playingPair(primaryAddress,chosen,playing)){report();return;}
+        if(group.candidate(chosen,connected)!=null){
+            panelReport="Запрошено добавление через MediaRouter2.";
+            group.start(chosen,connected);refresh();return;
+        }
+        // Only consider enabled, exported screens from the preinstalled OS.
+        // Match locally declared names rather than assuming a vendor component exists.
+        android.content.pm.PackageManager pm=getPackageManager();
+        StringBuilder log=new StringBuilder("Суперустройство · Android не предложил добавление пары.");
+        TreeMap<Integer,List<ComponentName>> screens=new TreeMap<>();
+        for(String pkg:new String[]{"com.huawei.controlcenter","com.android.systemui","com.android.settings"}){
+            try{
+                android.content.pm.PackageInfo info=pm.getPackageInfo(pkg,android.content.pm.PackageManager.GET_ACTIVITIES);
+                if(info.applicationInfo==null || !info.applicationInfo.enabled ||
+                    (info.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM)==0)continue;
+                int count=0;
+                StringBuilder related=new StringBuilder();
+                if(info.activities!=null)for(android.content.pm.ActivityInfo a:info.activities){
+                    if(!a.exported || !a.enabled || !pkg.equals(a.packageName) ||
+                        (a.permission!=null && checkSelfPermission(a.permission)!=0))continue;
+                    count++;
+                    String simple=a.name.substring(a.name.lastIndexOf('.')+1);
+                    String label="";
+                    if(a.labelRes!=0 || a.nonLocalizedLabel!=null)label=String.valueOf(a.loadLabel(pm));
+                    int rank=Routes.panelRank(simple,label);
+                    if(rank>0)screens.computeIfAbsent(rank,k->new ArrayList<>()).add(new ComponentName(pkg,a.name));
+                    String lower=simple.toLowerCase(Locale.ROOT);
+                    if(related.length()<600 && (pkg.equals("com.huawei.controlcenter") || rank>0 ||
+                        lower.contains("superdevice") || lower.contains("deviceplus") || lower.contains("audioshar")))
+                        related.append(" ").append(simple);
+                }
+                log.append("\n").append(pkg).append(" · доступно экранов ").append(count).append(related);
+            }catch(android.content.pm.PackageManager.NameNotFoundException e){
+                log.append("\n").append(pkg).append(" · не виден");
+            }catch(RuntimeException e){log.append("\n").append(pkg).append(" · проверка недоступна");}
+        }
+        for(List<ComponentName> matches:screens.values()){
+            if(matches.size()!=1){log.append("\nНесколько совпадений, автозапуск пропущен.");continue;}
+            ComponentName screen=matches.get(0);
+            try{
+                startActivity(new Intent(Intent.ACTION_MAIN).setComponent(screen));
+                panelReport=log+"\nОтправлен запрос открыть "+screen.flattenToShortString();
+                returningFromPanel=true;
+                return;
+            }catch(RuntimeException e){
+                log.append("\n").append(screen.getShortClassName()).append(" · ").append(e.getClass().getSimpleName());
+            }
+        }
+        panelReport=log+"\nПодходящий экран не открылся.";
+        Dialog d=new Dialog(this);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout p=box(false);p.setPadding(dp(20),dp(20),dp(20),dp(20));scroll.addView(p);
+        add(p,text("Суперустройство",21,WHITE,true),0);
+        add(p,text("Открыть панель из приложения не удалось. Потяните вниз справа сверху и добавьте обе пары в «Суперустройстве».",15,GREY,false),12);
+        reportAction(p,"Показать отчёт",true,()->{d.dismiss();showReport(capture(),false);});
+        reportAction(p,"Закрыть",false,d::dismiss);
+        d.setContentView(scroll);d.getWindow().setBackgroundDrawable(shape(PANEL,22));
+        d.show();d.getWindow().setLayout(Math.min(dp(490),getResources().getDisplayMetrics().widthPixels-dp(28)),-2);
+    }
     private android.media.session.MediaSession session;
     private AudioFocusRequest focus;
     private long started;
@@ -242,6 +311,7 @@ public class MainActivity extends Activity {
             "\nВнешние выходы · "+(outputs.isEmpty()?"нет":android.text.TextUtils.join(", ",outputs))+
             "\nВывод медиа · "+media+"\nВыбрано вторым · "+(chosenName.isEmpty()?"—":chosenName)+
             "\n\n"+group.report()+"\nГромкость маршрутов · "+(group.available()?group.levels():"нет данных");
+        if(!panelReport.isEmpty())details+="\n\n"+panelReport;
         snap.putString("details",Routes.redact(details));
         snap.putString("verdict",Routes.observation(streams,group.count(),group.groupedRoute(),
             group.candidate(chosen,connected)!=null,group.available() && group.switchOnly(chosen,connected)));
@@ -258,7 +328,7 @@ public class MainActivity extends Activity {
     }
     private void showReport(Bundle now,boolean measured){
         boolean after=baseline!=null;
-        String header=("unknown".equalsIgnoreCase(Build.MANUFACTURER)?"":Build.MANUFACTURER+" ")+Build.MODEL+" · API "+Build.VERSION.SDK_INT+" · BestieSound 0.11";
+        String header=("unknown".equalsIgnoreCase(Build.MANUFACTURER)?"":Build.MANUFACTURER+" ")+Build.MODEL+" · API "+Build.VERSION.SDK_INT+" · BestieSound 0.12";
         String summary=now.getString("verdict");
         if(after)summary+="\n\nПотоки A2DP    "+Routes.delta(baseline.getInt("streams"),now.getInt("streams"))+
             "\nВнешние выходы    "+Routes.delta(baseline.getInt("ports"),now.getInt("ports"))+
@@ -286,7 +356,9 @@ public class MainActivity extends Activity {
         if(!measured && !busy && owner==null && !Relay.running && !group.active() && !group.waiting())
             reportAction(panel,"Проверить звуком · возможен динамик",false,()->{dialog.dismiss();startTest();});
         if(!measured && !busy && owner==null && !Relay.running && !group.active() && !group.waiting())
-            reportAction(panel,"Huawei Audio Sharing",false,()->{dialog.dismiss();sharingPrompt();});
+            reportAction(panel,"Проверить сигнал Huawei",false,()->{dialog.dismiss();sharingPrompt();});
+        if(!measured && !busy && owner==null && !Relay.running && !group.active() && !group.waiting())
+            reportAction(panel,"Суперустройство",false,()->{dialog.dismiss();openSuperDevice();});
         reportAction(panel,"Скопировать отчёт",false,()->{
             getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("BestieSound",copy));
             if(Build.VERSION.SDK_INT<33)Toast.makeText(this,"Отчёт скопирован",Toast.LENGTH_SHORT).show();
@@ -388,8 +460,8 @@ public class MainActivity extends Activity {
         action.setTypeface(Typeface.DEFAULT_BOLD);action.setMinHeight(dp(56));action.setElevation(0);
         action.setOnClickListener(v->sync());add(p,action,24);
         huawei=new Button(this);huawei.setAllCaps(false);huawei.setTextColor(LILAC);
-        huawei.setText("Huawei Audio Sharing");huawei.setBackground(shape(PANEL,16));
-        huawei.setMinHeight(dp(50));huawei.setOnClickListener(v->sharingPrompt());
+        huawei.setText("Суперустройство");huawei.setBackground(shape(PANEL,16));
+        huawei.setMinHeight(dp(50));huawei.setOnClickListener(v->openSuperDevice());
         add(p,huawei,10);
         if(!"huawei".equalsIgnoreCase(Build.MANUFACTURER) && !"huawei".equalsIgnoreCase(Build.BRAND))
             huawei.setVisibility(View.GONE);
@@ -672,6 +744,11 @@ public class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] p,int[] grant){
         super.onRequestPermissionsResult(code,p,grant);
+        if(code==15){
+            btDenied=!routeAccess();
+            if(!btDenied)connectProfiles();
+            openSuperDevice();return;
+        }
         if(code==14){
             btDenied=!routeAccess();
             if(btDenied)Toast.makeText(this,"Нужен доступ к устройствам поблизости.",Toast.LENGTH_LONG).show();
@@ -715,6 +792,10 @@ public class MainActivity extends Activity {
         if(routeAccess()){btDenied=false;group.open(this);}
         if(allowed())connectProfiles();
         tick.run();
+        if(returningFromPanel){
+            returningFromPanel=false;
+            Toast.makeText(this,"Проверьте звук в обеих парах. Результат доступен в отчёте.",Toast.LENGTH_SHORT).show();
+        }
     }
     @Override protected void onPause(){
         if(session==null)endTest();
@@ -766,6 +847,8 @@ public class MainActivity extends Activity {
         else if(share&&!running)hint="Можно добавить устройство без переключения звука.";
         else if(!running){
             if(!testHint.isEmpty()&&main==null&&playing.isEmpty())hint=testHint;
+            else if(HUAWEI && !ready && a2dp.size()>=2)hint="Для совместного звука нажмите «Суперустройство»."+
+                (probe?" Проверка может прозвучать из динамика.":"");
             else if(probe)hint="Прозвучат два тихих сигнала. Звук может пойти через динамик.";
             else if(!known)hint="Подключите наушники и выберите устройство.";
             else if(chosen.equals(primaryAddress))hint="Эта пара уже основная. Выберите другую.";
