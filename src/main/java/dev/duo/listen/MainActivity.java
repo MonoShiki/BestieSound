@@ -328,7 +328,7 @@ public class MainActivity extends Activity {
     }
     private void showReport(Bundle now,boolean measured){
         boolean after=baseline!=null;
-        String header=("unknown".equalsIgnoreCase(Build.MANUFACTURER)?"":Build.MANUFACTURER+" ")+Build.MODEL+" · API "+Build.VERSION.SDK_INT+" · BestieSound 0.12";
+        String header=("unknown".equalsIgnoreCase(Build.MANUFACTURER)?"":Build.MANUFACTURER+" ")+Build.MODEL+" · API "+Build.VERSION.SDK_INT+" · BestieSound 0.13";
         String summary=now.getString("verdict");
         if(after)summary+="\n\nПотоки A2DP    "+Routes.delta(baseline.getInt("streams"),now.getInt("streams"))+
             "\nВнешние выходы    "+Routes.delta(baseline.getInt("ports"),now.getInt("ports"))+
@@ -413,6 +413,17 @@ public class MainActivity extends Activity {
         names[i].setMaxLines(2);names[i].setEllipsize(android.text.TextUtils.TruncateAt.END);
         types[i]=text("",13,GREY,false);
         add(content,names[i],0);add(content,types[i],3);
+        levels[i]=new SeekBar(this);
+        levels[i].setVisibility(View.GONE);
+        levels[i].setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onStartTrackingTouch(SeekBar s){}
+            public void onStopTrackingTouch(SeekBar s){}
+            public void onProgressChanged(SeekBar s,int value,boolean user){
+                if(user && bound[i]!=null)try{bound[i].requestSetVolume(value);}
+                catch(RuntimeException e){Toast.makeText(MainActivity.this,"Громкость недоступна",Toast.LENGTH_SHORT).show();}
+            }
+        });
+        content.addView(levels[i],-1,dp(42));
         row.addView(content,new LinearLayout.LayoutParams(0,-2,1));
         dots[i]=text("",1,WHITE,false);row.addView(dots[i],dp(9),dp(9));
         if(i==1){
@@ -447,8 +458,8 @@ public class MainActivity extends Activity {
         setBaseline(state==null?null:state.getBundle("baseline"));
         top.setOnLongClickListener(v->{if(testTrack==null)report();return true;});
         add(p,top,0);
-        art=new PairArt();p.addView(art,-1,dp(164));
-        TextView title=text("Слушаем вдвоём",27,WHITE,true);title.setGravity(Gravity.CENTER);add(p,title,0);
+        art=new PairArt();p.addView(art,-1,dp(215));
+        TextView title=text("Совместное аудио",27,WHITE,true);title.setGravity(Gravity.CENTER);add(p,title,0);
         message=text("",15,GREY,false);message.setGravity(Gravity.CENTER);message.setMinLines(2);
         message.setPadding(dp(6),0,dp(6),0);add(p,message,8);
         LinearLayout panel=box(false);panel.setBackground(shape(PANEL,22));add(p,panel,22);
@@ -465,7 +476,7 @@ public class MainActivity extends Activity {
         add(p,huawei,10);
         if(!"huawei".equalsIgnoreCase(Build.MANUFACTURER) && !"huawei".equalsIgnoreCase(Build.BRAND))
             huawei.setVisibility(View.GONE);
-        extraControls(p);
+        player(p);extraControls(p);
         setContentView(scroll);
     }
     @Override protected void onSaveInstanceState(Bundle out){
@@ -714,6 +725,8 @@ public class MainActivity extends Activity {
         if(group.active()){group.stop();refresh();return;}
         group.read();
         AudioDeviceInfo main=scan(),dest=ports.get(chosen);
+        if(HUAWEI && !routeAccess() && !btDenied){choose();return;}
+        if(usePanel()){openSuperDevice();return;}
         if(needsTest(main) && routeAccess()){startTest();return;}
         if(Routes.playingPair(primaryAddress,chosen,playing)){report();return;}
         if(group.candidate(chosen,connected)!=null){
@@ -808,6 +821,12 @@ public class MainActivity extends Activity {
         boolean grouped=group.active(),waiting=group.waiting(),running=Relay.running||grouped;
         if(running)busy=false;
         if(checkSelfPermission(AUDIO)==0)denied=false;
+        if(!running && !busy && !waiting && playing.size()==2 && !playing.contains(chosen) && (primaryAddress.isEmpty() || playing.contains(primaryAddress))){
+            List<String> pair=Routes.nodes(peerNames,primaryAddress,chosen,playing);
+            chosen=pair.get(1);chosenName=peerNames.getOrDefault(chosen,"");
+            if(primaryAddress.isEmpty())primaryAddress=pair.get(0);
+            dest=ports.get(chosen);
+        }
         boolean picked=!chosen.isEmpty(),online=connected.containsKey(chosen);
         if(online)chosenName=connected.get(chosen);
         boolean share=group.candidate(chosen,connected)!=null;
@@ -863,11 +882,17 @@ public class MainActivity extends Activity {
             else if(denied)hint="Разрешите доступ к аудио, чтобы передавать звук.";
             else if(hint.isEmpty())hint="Оба устройства готовы к подключению.";
         }
+        if(!running && !waiting && !testing && !busy && !dual && owner==null && a2dp.size()>=2 && group.error().isEmpty())
+            hint="Коснитесь второй пары или перетащите её к планшету. Зелёный цвет означает воспроизведение.";
         if(!hint.contentEquals(message.getText()))message.setText(hint);
         if(message.getCurrentTextColor()!=((running||dual)?MINT:GREY))message.setTextColor((running||dual)?MINT:GREY);
-        art.update(grouped?2:(main!=null?1:0)+(ready?1:0),running||dual);
+        art.update();updatePlayer();updateLevels();
         String label=testing?"Проверяем…":probe?"Проверить звук":owner!=null?(stopping?"Останавливаем…":"Остановить"):attempt?"Выбрать аудиовыходы":dual?"Показать отчёт":waiting?"Проверяем…":running?"Остановить":busy?"Подключаем…":ready?"Синхронизировать звук":
             online&&(!btDenied&&!routeAccess())?"Разрешить доступ":online?"Показать отчёт":"Выбрать второе устройство";
+        boolean panelAction=usePanel() && !testing && !running && owner==null && !busy && !waiting;
+        if(panelAction)label="Суперустройство";
+        else if(HUAWEI && !testing && !running && !waiting && !busy && owner==null && !routeAccess() && !btDenied)label="Разрешить доступ к наушникам";
+        huawei.setVisibility(HUAWEI && routeAccess() && !panelAction && !running && !testing && !dual && !share ? View.VISIBLE:View.GONE);
         if(session!=null)label="Завершить и показать отчёт";
         if(!action.getText().toString().equals(label)){
             action.setText(label);
@@ -877,27 +902,198 @@ public class MainActivity extends Activity {
         action.setEnabled(session!=null || (!testing&&!busy&&!waiting&&!stopping));
     }
 
+    private final SeekBar[] levels=new SeekBar[2];
+    private final MediaRouter.RouteInfo[] bound=new MediaRouter.RouteInfo[2];
+    private void updateLevels(){
+        MediaRouter.RouteInfo[] found=new MediaRouter.RouteInfo[2];
+        try{
+            MediaRouter router=(MediaRouter)getSystemService(Context.MEDIA_ROUTER_SERVICE);
+            MediaRouter.RouteInfo selected=router.getSelectedRoute(MediaRouter.ROUTE_TYPE_LIVE_AUDIO);
+            if(selected instanceof MediaRouter.RouteGroup){
+                MediaRouter.RouteGroup g=(MediaRouter.RouteGroup)selected;
+                if(g.getRouteCount()==2 && !names[0].getText().toString().equalsIgnoreCase(names[1].getText().toString())){
+                    for(int i=0;i<2;i++){
+                        MediaRouter.RouteInfo child=g.getRouteAt(i);
+                        if(child.getVolumeHandling()!=MediaRouter.RouteInfo.PLAYBACK_VOLUME_VARIABLE || child.getVolumeMax()<1)continue;
+                        for(int j=0;j<2;j++)if(child.getName().toString().equalsIgnoreCase(names[j].getText().toString()))found[j]=child;
+                    }
+                }
+            }
+        }catch(RuntimeException ignored){Arrays.fill(found,null);}
+        for(int i=0;i<2;i++){
+            boolean both=found[0]!=null && found[1]!=null && found[0]!=found[1];
+            bound[i]=both?found[i]:null;
+            SeekBar slider=levels[i];
+            slider.setVisibility(both?View.VISIBLE:View.GONE);
+            if(both && !slider.isPressed()){
+                slider.setContentDescription("Громкость "+names[i].getText());
+                slider.setMax(found[i].getVolumeMax());slider.setProgress(found[i].getVolume());
+            }
+        }
+    }
+
+    private SeekBar volume;
+    private Button play;
+    private TextView level;
+    private void player(LinearLayout parent){
+        LinearLayout bar=box(true);
+        bar.setPadding(dp(10),dp(6),dp(10),dp(6));
+        bar.setBackground(shape(PANEL,22));
+        AudioManager audio=getSystemService(AudioManager.class);
+        int[] commands={KeyEvent.KEYCODE_MEDIA_PREVIOUS,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,KeyEvent.KEYCODE_MEDIA_NEXT};
+        String[] glyph={"|◀","▶","▶|"},titles={"Предыдущий трек","Воспроизведение или пауза","Следующий трек"};
+        for(int i=0;i<3;i++){
+            int cmd=commands[i];
+            Button key=new Button(this);
+            key.setText(glyph[i]);key.setTextSize(15);key.setTextColor(i==1?WHITE:LILAC);
+            key.setBackground(shape(i==1?PURPLE:PANEL,22));key.setPadding(0,0,0,0);
+            key.setContentDescription(titles[i]);
+            key.setOnClickListener(v->{
+                try{
+                    audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,cmd));
+                    audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,cmd));
+                }catch(RuntimeException e){Toast.makeText(this,"Плеер недоступен",Toast.LENGTH_SHORT).show();}
+            });
+            if(i==1)play=key;
+            bar.addView(key,dp(46),dp(46));
+        }
+        volume=new SeekBar(this);
+        volume.setContentDescription("Общая громкость медиа");
+        volume.setProgressTintList(android.content.res.ColorStateList.valueOf(LILAC));
+        volume.setThumbTintList(android.content.res.ColorStateList.valueOf(WHITE));
+        volume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onStartTrackingTouch(SeekBar s){}
+            public void onStopTrackingTouch(SeekBar s){}
+            public void onProgressChanged(SeekBar s,int value,boolean user){
+                if(user)try{audio.setStreamVolume(AudioManager.STREAM_MUSIC,value,0);}
+                catch(RuntimeException e){Toast.makeText(MainActivity.this,"Громкость регулируется на устройстве",Toast.LENGTH_SHORT).show();}
+            }
+        });
+        bar.addView(volume,new LinearLayout.LayoutParams(0,dp(48),1));
+        level=text("",13,GREY,false);level.setGravity(Gravity.CENTER);
+        bar.addView(level,dp(45),-2);
+        add(parent,bar,12);
+    }
+    private void updatePlayer(){
+        AudioManager a=getSystemService(AudioManager.class);
+        int max=a.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        int val=a.getStreamVolume(AudioManager.STREAM_MUSIC);
+        if(!volume.isPressed()){volume.setMax(max);volume.setProgress(val);}
+        volume.setEnabled(!a.isVolumeFixed() && max>0);
+        String percent=max>0?Math.round(val*100f/max)+"%":"—";
+        if(!percent.contentEquals(level.getText()))level.setText(percent);
+        String glyph=a.isMusicActive()?"Ⅱ":"▶";
+        if(!glyph.contentEquals(play.getText()))play.setText(glyph);
+    }
+    private boolean usePanel(){
+        return HUAWEI && routeAccess() && a2dp.contains(chosen) && !chosen.equals(primaryAddress)
+            && !ports.containsKey(chosen) && group.candidate(chosen,connected)==null
+            && !Routes.playingPair(primaryAddress,chosen,playing);
+    }
+    private void selectNode(String id){
+        if(testTrack!=null || owner!=null || busy || group.waiting())return;
+        if(group.active() || Relay.running){
+            if(id.equals(chosen))sync();
+            return;
+        }
+        if(id.isEmpty()){choose();return;}
+        if(playing.contains(id) || id.equals(primaryAddress)){
+            Toast.makeText(this,playing.contains(id)?"Звук уже идёт на эту пару":"Это основной выход",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if(!connected.containsKey(id)){refresh();return;}
+        chosen=id;chosenName=connected.get(id);group.reset();refresh();
+        if(group.candidate(chosen,connected)!=null || ports.containsKey(chosen) && scan()!=null)sync();
+        else if(HUAWEI)openSuperDevice();
+        else if(group.available() && Build.VERSION.SDK_INT>=34)group.showOutputs();
+    }
+
     private class PairArt extends View {
         final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
-        int connected=-1; boolean live;
-        PairArt(){super(MainActivity.this);}
-        void update(int n,boolean on){if(n!=connected||on!=live){connected=n;live=on;invalidate();}}
-        protected void onDraw(Canvas c){
-            float scale=Math.min(getWidth()/315f,getHeight()/155f);
-            c.translate(getWidth()/2f,getHeight()/2f+dp(4));c.scale(scale,scale);
-            pen.setStrokeCap(Paint.Cap.ROUND);
-            for(int i=0;i<2;i++){
-                float x=i==0?-92:92;
-                pen.setStyle(Paint.Style.FILL);pen.setColor(i<connected?0xff303253:0xff262831);c.drawCircle(x,0,43,pen);
-                pen.setStyle(Paint.Style.STROKE);pen.setStrokeWidth(4);pen.setColor(i<connected?(live?MINT:LILAC):0xff898ba2);
-                c.drawArc(x-19,-20,x+19,18,180,180,false,pen);
-                for(int s:new int[]{-1,1})c.drawRoundRect(x+s*15-4,-2,x+s*15+4,15,4,4,pen);
+        List<String> ids=Collections.emptyList();
+        String drag=null;
+        float px,py,downX,downY;
+        boolean moved;
+        PairArt(){super(MainActivity.this);setClickable(true);setContentDescription("Выбрать вторую пару");}
+        void update(){
+            ids=Routes.nodes(peerNames,primaryAddress,chosen,playing);
+            if(drag!=null && !ids.contains(drag))drag=null;
+            invalidate();
+        }
+        float x(int i){return getWidth()*(i==0?.185f:.815f);}
+        float y(){return getHeight()*.32f;}
+        float cy(){return getHeight()*.64f;}
+        @Override public boolean performClick(){super.performClick();selectNode("");return true;}
+        @Override public boolean onTouchEvent(MotionEvent e){
+            px=e.getX();py=e.getY();
+            switch(e.getActionMasked()){
+                case MotionEvent.ACTION_DOWN:
+                    drag=null;moved=false;downX=px;downY=py;
+                    for(int i=0;i<2;i++)if(Math.hypot(px-x(i),py-y())<dp(38))drag=ids.get(i);
+                    if(drag==null)return false;
+                    getParent().requestDisallowInterceptTouchEvent(true);break;
+                case MotionEvent.ACTION_MOVE:
+                    moved|=Math.hypot(px-downX,py-downY)>dp(9);break;
+                case MotionEvent.ACTION_CANCEL:
+                case MotionEvent.ACTION_UP:
+                    getParent().requestDisallowInterceptTouchEvent(false);
+                    String target=drag;drag=null;
+                    if(target!=null && e.getActionMasked()==MotionEvent.ACTION_UP &&
+                        (Math.hypot(px-downX,py-downY)<=dp(9) && !moved || Math.hypot(px-getWidth()/2f,py-cy())<dp(55))){
+                        if(target.isEmpty())performClick();else selectNode(target);
+                    }
+                    break;
             }
-            pen.setStrokeWidth(4);
-            int[] heights={3,7,13,6,20,11,5,15,8,4,2};
-            for(int i=0;i<heights.length;i++){
-                pen.setColor(live?MINT:(i<connected*6?0xff8385ff:0xff494b62));
-                c.drawLine((i-5)*7,-heights[i],(i-5)*7,heights[i],pen);
+            invalidate();return true;
+        }
+        void disk(Canvas c,float x,float y,float r,int color){
+            pen.setStyle(Paint.Style.FILL);pen.setColor(color);c.drawCircle(x,y,r,pen);
+        }
+        void line(int color,int width){
+            pen.setColor(color);pen.setStyle(Paint.Style.STROKE);pen.setStrokeWidth(dp(width));pen.setStrokeCap(Paint.Cap.ROUND);
+        }
+        protected void onDraw(Canvas c){
+            if(ids.size()!=2)return;
+            float mid=getWidth()/2f,center=cy();
+            line(0xff292e43,1);
+            for(float r:new float[]{.21f,.31f,.41f})c.drawCircle(mid,center,getWidth()*r,pen);
+            for(int i=0;i<2;i++){
+                String id=ids.get(i);
+                boolean linked=!id.isEmpty() && (playing.contains(id) || group.active() && (id.equals(chosen)||id.equals(primaryAddress)));
+                float a=x(i),b=y();
+                if(!id.isEmpty() && id.equals(drag) && moved){a=px;b=py;}
+                line(linked?MINT:0xff414761,2);
+                if(!linked)pen.setPathEffect(new DashPathEffect(new float[]{dp(3),dp(6)},0));
+                c.drawLine(mid,center,a,b,pen);pen.setPathEffect(null);
+            }
+            disk(c,mid,center,dp(47),drag==null?0xff2b3050:0xff444a90);
+            disk(c,mid,center,dp(38),PURPLE);
+            line(WHITE,2);c.drawRoundRect(mid-dp(19),center-dp(14),mid+dp(19),center+dp(14),dp(4),dp(4),pen);
+            c.drawLine(mid-dp(5),center+dp(10),mid+dp(5),center+dp(10),pen);
+            for(int i=0;i<2;i++){
+                String id=ids.get(i);
+                float a=x(i),b=y();
+                if(!id.isEmpty() && id.equals(drag) && moved){a=px;b=py;}
+                boolean linked=!id.isEmpty() && playing.contains(id);
+                boolean selected=!id.isEmpty() && (id.equals(chosen)||id.equals(primaryAddress));
+                disk(c,a,b,dp(32),linked?MINT:selected?LILAC:0xff44485b);
+                disk(c,a,b,dp(30),linked?0xff183c3c:selected?0xff323657:PANEL);
+                line(linked?MINT:LILAC,3);
+                if(id.isEmpty()){
+                    c.drawLine(a-dp(9),b,a+dp(9),b,pen);c.drawLine(a,b-dp(9),a,b+dp(9),pen);
+                }else{
+                    c.drawArc(a-dp(13),b-dp(14),a+dp(13),b+dp(12),180,180,false,pen);
+                    for(int sign:new int[]{-1,1}){
+                        float t=a+sign*dp(10);
+                        c.drawRoundRect(t-dp(3),b-dp(1),t+dp(3),b+dp(11),dp(3),dp(3),pen);
+                    }
+                }
+                if(moved && drag!=null)continue;
+                String name=peerNames.getOrDefault(id,"Добавить").replaceFirst("(?i)^HUAWEI +","");
+                pen.setStyle(Paint.Style.FILL);pen.setTextAlign(Paint.Align.CENTER);pen.setTextSize(dp(13));
+                pen.setColor(id.isEmpty()?GREY:WHITE);
+                int max=pen.breakText(name,true,getWidth()*.30f,null);
+                c.drawText(max<name.length()?name.substring(0,max)+"…":name,a,b+dp(52),pen);
             }
         }
     }

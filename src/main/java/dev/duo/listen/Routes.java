@@ -4,6 +4,18 @@ import static android.media.AudioDeviceInfo.*;
 import java.util.*;
 
 final class Routes {
+    static List<String> nodes(Map<String,String> peers,String main,String target,Set<String> active){
+        List<String> keys=new ArrayList<>(peers.keySet());
+        Collections.sort(keys);
+        Set<String> order=new LinkedHashSet<>();
+        if(peers.containsKey(main))order.add(main);
+        for(String k:keys)if(active.contains(k))order.add(k);
+        if(peers.containsKey(target))order.add(target);
+        order.addAll(keys);
+        List<String> out=new ArrayList<>(order);
+        while(out.size()<2)out.add("");
+        return new ArrayList<>(out.subList(0,2));
+    }
     // Heuristics for user-facing OS panels, not a Huawei API or a pairing command.
     static int panelRank(String simple,String label){
         if(simple==null || label==null)return 0;
