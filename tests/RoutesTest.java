@@ -16,6 +16,12 @@ public class RoutesTest {
         check(Routes.panelRank("MainActivity","Settings")==0,"Unrelated main screen");
         check(Routes.panelRank("UnpairActivity","Super Device")==0,"Reject unrelated action");
         check(Routes.panelRank("SuperDeviceResetActivity","")==0,"No partial class match");
+        Map<String,String> map=Map.of("b","Clip","a","Buds","c","Third");
+        check(Routes.nodes(map,"b","a",Set.of()).equals(List.of("b","a")),"Keep primary");
+        check(Routes.nodes(map,"","c",Set.of("b")).equals(List.of("b","c")),"Playing first");
+        check(Routes.nodes(map,"","c",Set.of("a","b")).equals(List.of("a","b")),"Active pair");
+        check(Routes.nodes(Map.of(),"","",Set.of()).equals(List.of("","")),"Empty placeholders");
+        check(Routes.nodes(Map.of("a","A"),"a","a",Set.of()).equals(List.of("a","")),"No duplicates");
         Set<String> peers=Set.of("one","two");
         check(Routes.canAddPeer("one","two",peers,Set.of("one")),"Active peer plus connected target");
         check(!Routes.canAddPeer("one","two",peers,Set.of()),"No active headset");
